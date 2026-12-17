@@ -81,9 +81,14 @@ CONTROL=${CONTROL_GAME:+1}
 CONTROL=${CONTROL:-0}
 SELFTEST=${SELFTEST:-0}
 
-CLONE=${CLONE:-$(cd "$(dirname "$0")/../../.." && pwd)}
-PORT=$CLONE/ports/createaddition
-PIN_BIN=$CLONE/ports/_shared/bin/horizon-1d63e0a5
+# The port root is this script's parent directory: locally ports/<mod> inside the
+# campaign tree, on a hosted run the repository root itself. CLONE (the campaign
+# root) only supplies the shared binaries' default paths; a hosted run passes
+# GAME/CTL from the workflow env, so it never needs them.
+PORT=${PORT:-$(cd "$(dirname "$0")/.." && pwd)}
+if [ -z "${CLONE:-}" ] && [ -d "$PORT/../.." ]; then CLONE=$(cd "$PORT/../.." && pwd); fi
+CLONE=${CLONE:-$PORT}
+PIN_BIN=$CLONE/ports/_shared/bin/horizon-11cd443
 CTL=${CTL:-$PIN_BIN/horizon-ctl}
 GAME=${GAME:-}
 RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}

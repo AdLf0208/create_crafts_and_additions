@@ -3752,3 +3752,132 @@ accumulator, read the mod's published fill from a second block's readout and ass
 matches `/createaddition info` at the same tick, with an unpowered/empty differential reading a
 different value.
 
+---
+
+## Slice 18 — the `7ec3f5b` re-cut and the blocked-family re-gate (0.2.17)
+
+### The slice, the gap lines and the tier fit
+
+From slice 17's `## Next slice`:
+
+> *"The goggles-style readout, the mode wrench and the `PhysicsBlock`/display-link source stay
+> **blocked**: they need Create's mod-to-mod API, which a package cannot reach … The next action for
+> the orchestrator is a **new pin's repin audit**: check whether a newer SDK stamps a mod-to-mod
+> capability surface (a typed read of another native mod's published state) that would unblock the
+> goggles/display source."*
+
+**Choice.** This slice runs that audit at the campaign pin `7ec3f5b` and re-cuts the port to it. It
+is the queued old-pin recut of a published MIT port, and the re-cut is not optional: measured at the
+gate, `https://dl.playhorizon.dev/sdk-0a875da…/sdk.json` answers HTTP **404** while the `7ec3f5b`
+assets answer **200**, and the hosted workflow fetches the SDK by the manifest pin.
+
+**Tier fit.** `deep` maintenance: no new block, item, entity, dimension or behaviour family; the
+same two `[[native.mixin]]` rows; the pin is an identity field. No earlier slice is redone.
+
+### The re-gate, measured at `7ec3f5b` (not inherited)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (script over `surface.json`) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0); macros/parts/capabilities unchanged |
+| the added traits | feature-type (`FeatureType`, `FeaturesRegistrar`, `FeatureContext`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, and prelude host groups (`DiagnosticsHost`, `HudLayersClientHost`, `ModSlotsServerHost`, …) — **none is a mod-to-mod surface** |
+| the added functions | `canonicalize_datapack_defaults`, `item::mod_slots::native_mod_slot_{changed,will_change}`, `permission::{check_contexts,check_node_name}`, `profiling::guard`, `project_data_map` |
+| SDK grep `display.?source|goggle|kinetic|stress|wrench` over the mod API | only an unrelated spear-animation doc line ("a spear override without kinetic data is refused"); no trait, hook or helper |
+| world-state read route | `Host::block_entity(level, pos)` + `Backend::block_entity_data(entity)` exist (the host area is byte-identical to `0a875da`), but they prove nothing without the other mod's block entities in the world; the e2e harness hosts only this package and a `horizon-mod.toml` has no dependency field to require Create |
+| Create's upstream port | publishes no Rust contracts: `publish = false`, no plugin registry, no dependency mechanism (`ports/_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+
+**Verdict:** all four families stay blocked, one row each:
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; the port's `/createaddition info` is the interface it can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### The re-cut
+
+`horizon-mod.toml`: `version = "0.2.17"`, `[native].horizon =
+"7ec3f5b46c2cd06bff377e8080bffef3e7edff19"` (mixins unchanged). None of the pin's breaking-list
+items is used by this port: grep over `src/` for `entity_inside`, `living_breathe`,
+`server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`,
+`SpecialModelPart` returns nothing. No Rust source changed.
+
+### Harness defects the hosted layout found (fixed in `tools/e2e.sh`)
+
+1. **The port root was computed from a campaign-shaped three-level `CLONE`.** The script is
+   `ports/<mod>/tools/e2e.sh` locally but `<repo>/tools/e2e.sh` on the hosted runner, so
+   `dirname $0/../../..` resolved to `/home/runner/work` and `parse_info.py` was looked up at
+   `/home/runner/work/tools/parse_info.py` (run 50165650757: `No such file or directory`). Now
+   `PORT` is the script's parent directory and `CLONE` is only derived when the campaign layout
+   exists.
+2. **The inverted SELFTEST leg printed no acceptance marker.** The hosted workflow accepts an
+   inverted leg only when its log carries `(selftest, must fail)` for `SELFTEST=1` (or
+   `(selftest: must fail)` for a family name); the port's deliberate failures said only
+   `FAIL: SELFTEST: …`, so run 50169813148 was rejected after three attempts even though the leg
+   exited 1 for the right reason. All seven deliberate failures now go through `selftest_fail`.
+
+### Red → green (hosted)
+
+| run | branch sha | verdict |
+|---|---|---|
+| 50162522290 (red) | `e6fcc83` | **ladder failure at the SDK fetch**: `curl: (22) The requested URL returned error: 404` for `sdk-0a875da…`, `##[error]Process completed with exit code 22`; e2e skipped on `needs: ladder` |
+| 50165650757 | `f4758e9` | ladder **success** (package x2 identical, `CHECK_EXIT=0`, `FITS_EXIT=0`); e2e failure: harness `PORT` path (defect 1) |
+| 50169813148 | `c24ff64` | ladder **success**; default e2e **PASS + `EXIT:0`**; SELFTEST leg rejected for the missing marker (defect 2) |
+| 50192809852 (green) | `97e0abc` | ladder **success**, e2e **success**: default PASS + `EXIT:0`, inverted SELFTEST FAIL + `EXIT:1` with `(selftest, must fail)` |
+
+The routed run is Groundbox: `ROUTE_DECISION backend=groundbox kind=full run=50192809852
+runner_label=groundbox-2vcpu-ubuntu-2404` (GitHub-hosted jobs were at 55 ≥ the 20-job limit). The
+push-triggered GitHub twin `50192748237` was auto-cancelled by the workflow's concurrency group when
+the routed dispatch started; it is not a failed attempt.
+
+### The 0.2.17 ladder (hosted, from the mirrored logs of run 50192809852)
+
+| Step | Result |
+|---|---|
+| fmt --check | `EXIT:0` |
+| cargo test | **123 passed**, 0 failed (`EXIT:0`) |
+| cargo clippy -D warnings | `EXIT:0` |
+| package build x2 | byte-identical, **223,527 B**, sha256 `44e0e302fa926fe3cf030354196932fbcf449bef566aaee62400c3b3229419a` |
+| `cargo horizon-mod check` | `EXIT:0` — `Nightly compatibility: exact-build-only ([[native.mixin]])`, pinned to `7ec3f5b` |
+| `cargo horizon-mod fits --build 7ec3f5b` | `7ec3f5b  made for`, `EXIT:0` |
+| e2e default (A–M) | PASS + `EXIT:0` |
+| e2e inverted `SELFTEST=1` | FAIL + `EXIT:1` — `FAIL: SELFTEST: the conservation assertion did not trip (selftest, must fail)` |
+
+The deployed package is the runner's: `gh-slice.sh mirror` verified it against
+`package-manifest.txt` and wrote it to `createaddition.hmod` (223,527 B, sha above).
+
+### Coverage added by this slice
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the unchanged suite re-ran green at the new pin |
+
+### Deviations of this slice (declared)
+
+1. **No new runtime rule**, so no unit-level red: the red is the hosted pin failure above (the old
+   pin cannot fetch its SDK), and the 123 existing tests are the regression guard re-run at the new
+   pin.
+2. **The selftest marker text is a workflow contract, not the jar's wording**; it is appended to
+   the deliberate-failure messages only and changes no assertion.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (tools/e2e.sh drives the game headlessly through horizon-ctl and takes no screenshots: no ctl screenshot call and no --offscreen flag), no frames, no visual claim
+
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full run=50192809852 runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+## Next slice
+
+Nothing new became workable at `7ec3f5b`: the four Create-interop families stay
+`blocked(no-mod-to-mod-api)` (re-gated above, with the pin's surface delta as evidence), so this port
+closes at this pin again. The next action for the orchestrator is another **pin's repin audit** only
+when a newer SDK stamps a mod-to-mod capability surface (or when Create's port publishes a Rust
+contract): if it does, a re-verification slice would replace the `blocked(no-mod-to-mod-api)` rows
+rather than start a new port. A concrete assertion for such a slice, once unblocked: place an
+accumulator, read the mod's published fill from a second block's readout and assert the parsed value
+matches `/createaddition info` at the same tick, with an unpowered/empty differential reading a
+different value.

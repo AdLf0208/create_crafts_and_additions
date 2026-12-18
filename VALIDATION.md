@@ -1,4 +1,37 @@
-# Validation — Create Crafts & Additions slices 1–17
+# Validation — Create Crafts & Additions slices 1–18
+
+## 0.2.17 — the `7ec3f5b` re-cut and the blocked-family re-gate
+
+Pin: Horizon `7ec3f5b46c2cd06bff377e8080bffef3e7edff19`, mixins
+`e59da9094f0c2fdda6c627fe9eff22dec6a906f0`, launcher `0.2.110`, hosted on
+`test/github-actions-createaddition` of `AdLf0208/create_crafts_and_additions` (Tier G primary;
+this run routed to a Groundbox managed runner because GitHub-hosted jobs were at the 20-job limit).
+The old pin `0a875da` is retired: its SDK assets answer HTTP 404 at `dl.playhorizon.dev`, so the
+hosted workflow cannot fetch them.
+
+The slice, in one line: re-gate the four Create-interop families against the new pin's surface,
+record each as `blocked(no-mod-to-mod-api)` with the measured evidence, and re-cut the package to
+`7ec3f5b` with no Rust change. The evidence and coverage are in `notes.md` § *Slice 18*.
+
+```
+red (old pin, run 50162522290)      curl: (22) ... 404  ##[error]Process completed with exit code 22
+                                   ladder failed at the SDK fetch; e2e skipped
+fmt --check                        EXIT:0
+tests                              123 passed, 0 failed  EXIT:0   (unit.log)
+clippy -D warnings                 EXIT:0                          (clippy.log)
+package build x2                   byte-identical                  (package-manifest.txt)
+package                            223,527 B  44e0e302fa926fe3cf030354196932fbcf449bef566aaee62400c3b3229419a
+check                              EXIT:0   exact-build-only, pinned 7ec3f5b   (package-check.log)
+fits --build 7ec3f5b                "7ec3f5b  made for"  EXIT:0       (package-fits.log)
+e2e default (A–M)                  PASS + EXIT:0
+e2e inverted SELFTEST=1             FAIL + EXIT:1   (selftest, must fail)
+ROUTE_DECISION                     backend=groundbox kind=full run=50192809852
+                                   runner_label=groundbox-2vcpu-ubuntu-2404
+```
+
+Deliverable: `createaddition.hmod`, **223,527 B**, SHA-256
+`44e0e302fa926fe3cf030354196932fbcf449bef566aaee62400c3b3229419a` (built twice by the hosted
+workflow, deployed by `gh-slice.sh mirror`), `src/runtime.rs` unchanged.
 
 ## 0.2.16 — the brush wire drop (Create's shears path)
 

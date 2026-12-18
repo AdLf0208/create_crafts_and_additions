@@ -149,6 +149,13 @@ say() { ctl chat "/$1" >/dev/null; }
 # oldest of the window (printing the tail once hid the answer that mattered).
 recent_chat() { chat | head -20; }
 fail() { echo "FAIL: $*" >&2; recent_chat >&2 || true; ctl logs --lines 40 >&2 || true; exit 1; }
+# An inverted assertion fails on purpose. The hosted workflow accepts the leg only when the log
+# carries its marker: "(selftest, must fail)" for SELFTEST=1, "(selftest: must fail)" for a family
+# name. Every deliberate failure goes through this, so the marker is never forgotten.
+selftest_fail() {
+  if [ "$SELFTEST" = 1 ]; then fail "$* (selftest, must fail)"; fi
+  fail "$* (selftest: must fail)"
+}
 on_error() { echo "FAIL: line $1: '$2' exited $?" >&2; ctl logs --lines 40 >&2 || true; }
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 
@@ -663,7 +670,7 @@ ELAPSED=$((NOW - BEFORE_NOW))
 if [ "$SELFTEST" = 1 ]; then
     # The deliberately wrong expectation: the total MUST have changed. FE is
     # conserved, so this leg fails — which is the proof the scenario can fail.
-    [ "$TOTAL" != "$BEFORE_TOTAL" ] || fail "SELFTEST: the conservation assertion did not trip"
+    [ "$TOTAL" != "$BEFORE_TOTAL" ] || selftest_fail "SELFTEST: the conservation assertion did not trip"
 fi
 [ "$TOTAL" = "$BEFORE_TOTAL" ] \
     || fail "FE was not conserved across the wire: $BEFORE_TOTAL -> $TOTAL (source $BEFORE_SOURCE->$SOURCE, sink $BEFORE_SINK->$SINK)"
@@ -871,7 +878,7 @@ echo "  separate stack seeded 5000000 holds $SINGLE_FE/2000000, the block two ab
 if [ "$SELFTEST" = 1 ]; then
     # The deliberately wrong expectation: a tower of three MUST not report four million. It
     # does not, so this leg fails — which is the proof the tower assertions can fail.
-    [ "$capacity" = 4000000 ] || fail "SELFTEST: the tower assertion did not trip (capacity $capacity)"
+    [ "$capacity" = 4000000 ] || selftest_fail "SELFTEST: the tower assertion did not trip (capacity $capacity)"
 fi
 
 echo "== G6: a doctored saved tower is refused before capacity arithmetic =="
@@ -1021,7 +1028,7 @@ echo "  unpowered: source $R_SOURCE, sink $UNPOWERED_SINK->$R_SINK, pools $R_POO
 if [ "$SELFTEST" = 1 ] || [ "${RELAY_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: an unpowered relay MUST NOT carry a single FE.
     # It does not, so this leg fails — the counterfactual for the gate assertion below.
-    [ "$R_SINK" != "$UNPOWERED_SINK" ] || fail "RELAY_SELFTEST: the unpowered relay moved the sink"
+    [ "$R_SINK" != "$UNPOWERED_SINK" ] || selftest_fail "RELAY_SELFTEST: the unpowered relay moved the sink"
 fi
 [ "$R_SINK" = "$UNPOWERED_SINK" ] \
     || fail "the unpowered relay let $((R_SINK - UNPOWERED_SINK)) FE into the sink over $TICKS ticks"
@@ -1170,7 +1177,7 @@ echo "  unlinked: the lamp went dark and the source stayed at $LAMP_S4 FE" >&2
 if [ "${LAMP_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: an unlinked lamp MUST have drawn the source. It did
     # not, so this leg fails — the counterfactual for the assertion above.
-    [ "$LAMP_S3" != "$LAMP_S4" ] || fail "LAMP_SELFTEST: the unlinked lamp drew nothing, so the assertion is alive"
+    [ "$LAMP_S3" != "$LAMP_S4" ] || selftest_fail "LAMP_SELFTEST: the unlinked lamp drew nothing, so the assertion is alive"
 fi
 
 echo "== K: the accumulator answers a comparator with the jar's fraction =="
@@ -1247,7 +1254,7 @@ if [ "${COMPARATOR_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: emptying the tower must have left the wire where it was.
     # It did not, so this leg fails — the counterfactual for the assertion above.
     [ "$CMP_EMPTY" = "$CMP_FULL" ] \
-        || fail "COMPARATOR_SELFTEST: emptying the tower moved the wire from power=$CMP_FULL to power=$CMP_EMPTY, so the assertion is alive"
+        || selftest_fail "COMPARATOR_SELFTEST: emptying the tower moved the wire from power=$CMP_FULL to power=$CMP_EMPTY, so the assertion is alive"
 fi
 
 echo "== L: the creative generator gives without limit; a wire carries 1,000 FE a tick =="
@@ -1307,7 +1314,7 @@ if [ "${CREATIVE_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: the generator MUST have moved nothing. It did, so this
     # leg fails — the counterfactual for the assertion above.
     [ "$L_GAIN" = 0 ] \
-        || fail "CREATIVE_SELFTEST: the creative generator supplied $L_GAIN FE, so the assertion is alive"
+        || selftest_fail "CREATIVE_SELFTEST: the creative generator supplied $L_GAIN FE, so the assertion is alive"
 fi
 echo "  the connector pulls from the generator and the sink gained $L_GAIN FE over $L_ELAPSED game ticks (exactly ${RATE}/tick; $((RATE * TICKS)) FE in the $TICKS-tick window)" >&2
 
@@ -1452,7 +1459,7 @@ esac
 if [ "${FESTIVE_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: the wire MUST have been accepted. It was refused, so this
     # leg fails — the counterfactual for the assertion above.
-    fail "FESTIVE_SELFTEST: festive was refused between two large connectors ($LAST_REPLY), so the refusal assertion is alive"
+    selftest_fail "FESTIVE_SELFTEST: festive was refused between two large connectors ($LAST_REPLY), so the refusal assertion is alive"
 fi
 info "$M_BIG_A" "$M_Y" 0
 [ "$links" = 0 ] || fail "the refused festive wire was recorded anyway"

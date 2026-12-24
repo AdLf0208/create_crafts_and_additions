@@ -26,6 +26,8 @@ need it. `create` is required, and the parent is **upstream**
 is **no mod-to-mod API** (`ports/_shared/external/create-horizon-architecture.md`
 §0), so this port cannot link, produce or join Create's kinetic network. It
 does not try. The `create:` items its recipes need are likewise absent.
+Re-gated at `7ec3f5b` for 0.2.17: the pin's surface delta adds no mod-to-mod,
+display-source, wrench or kinetic surface (evidence in `notes.md` § *Slice 18*).
 
 ## Jar inventory (measured)
 

@@ -1,4 +1,4 @@
-# Create Crafts & Additions — Horizon port (slices 1–9: the FE half)
+# Create Crafts & Additions — Horizon port (the FE half)
 
 A native Horizon port of **Create Crafts & Additions 1.7.2** (`MRH0/createaddition`, **MIT**): the
 electric half of the mod — two connectors, wire links and the modular accumulator, including the
@@ -128,7 +128,7 @@ not treated as an orphan; only a support that goes away takes its block.
 ## Layout
 
 ```
-horizon-mod.toml               the only manifest and identity: id, version 0.2.16, api 0.2, [native]
+horizon-mod.toml               the only manifest and identity: id, version 0.2.17, api 0.2, [native]
 Cargo.toml                     one crate; its only dependency is horizon-mod-api from .horizon/sdk/
 src/rustfmt.toml               tab_spaces = 2, the campaign's style (a root one is refused)
 src/lib.rs                     the one impl Hooks: register, level_tick_post, the three lifecycle clears, commands

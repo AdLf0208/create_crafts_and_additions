@@ -90,3 +90,11 @@ gone). `python3 tools/carry_content.py --check` prints `assets/ and data/ match 
 - **Advancements and the mod's own item tags** the jar ships for these blocks
   (its `data/…/advancement/` entries name `create:` items; its item tags name
   rods and wires of the rotation half).
+
+## Pin re-cut (0.2.17)
+
+No carried content changed: the slice moved the SDK pin from the retired `0a875da` to `7ec3f5b`
+and re-gated the blocked Create-interop families (still `blocked(no-mod-to-mod-api)`). The jar is
+the same `createaddition-1.7.2.jar` (sha256
+`71e9c3ac39089e72c1e47a129a44e41eb55efc9534eecfdead8da8fb64313414`) and
+`python3 tools/carry_content.py --check` still reports `assets/ and data/ match the jar carry`.

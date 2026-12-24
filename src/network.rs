@@ -176,6 +176,8 @@ impl Kind {
       max_extract,
       insert_faces: [true; 6],
       extract_faces: [true; 6],
+      // The faces stay fixed to the world: this declaration is the all-face pass-through the
+      // port already tested, not upstream's mounted-side-only window.
     }
   }
 
@@ -657,6 +659,29 @@ fn yaw_facing(yaw: f32) -> Direction {
   }
 }
 
+/// The view yaw a placement source gives: a player's own yaw, or the yaw a directional
+/// placer's direction faces (`PlacementSource` at c666da0; `PlacementContext.yaw` before).
+fn placement_yaw(source: mod_api::PlacementSource) -> f32 {
+  match source {
+    mod_api::PlacementSource::Player { yaw, .. } => yaw,
+    mod_api::PlacementSource::Directional { direction } => direction_yaw(direction),
+    // `PlacementSource` is non-exhaustive: a future source reads as no view.
+    _ => 0.0,
+  }
+}
+
+/// The yaw that looks along `face`, the inverse of [`yaw_facing`] (0° south, 90° west, 180°
+/// north, 270° east). A vertical direction has no horizontal view and reads as south.
+fn direction_yaw(face: Direction) -> f32 {
+  match face {
+    Direction::South => 0.0,
+    Direction::West => 90.0,
+    Direction::North => 180.0,
+    Direction::East => 270.0,
+    Direction::Up | Direction::Down => 0.0,
+  }
+}
+
 /// The relay port a peer at `peer` sits on, as upstream's `getAvailableNode` picks the half
 /// of the relay the click was in. A horizontal relay gives on the side its `facing` points
 /// to (its output nodes' anchors are there) and takes on the opposite one; a vertical relay
@@ -866,18 +891,28 @@ fn publish_gauges(
   blocks: &[(Pos, Saved)],
   towers: &BTreeMap<Pos, Tower>,
 ) {
-  let gauges: Vec<render::Gauge> = blocks
-    .iter()
-    .filter(|(_, saved)| saved.kind == Kind::Accumulator)
-    .map(|(pos, _)| {
-      let tower = towers.get(pos).copied().unwrap_or(Tower::single(*pos));
-      render::Gauge {
-        pos: *pos,
-        fill: render::gauge_fill(tower_amount(host, level, tower), tower.capacity()),
-      }
+  let gauges: Vec<render::Gauge> = gauge_blocks(blocks, towers)
+    .into_iter()
+    .map(|(pos, tower)| render::Gauge {
+      pos,
+      fill: render::gauge_fill(tower_amount(host, level, tower), tower.capacity()),
     })
     .collect();
   render::publish_gauges(level.dimension_id(), gauges);
+}
+
+/// The accumulator blocks whose gauge the pass publishes, with their tower. The jar draws its dial
+/// only for the multiblock's controller (`ModularAccumulatorRenderer.renderDial` returns unless
+/// `isController()`), so this keeps one block per tower rather than one per queued part.
+fn gauge_blocks(blocks: &[(Pos, Saved)], towers: &BTreeMap<Pos, Tower>) -> Vec<(Pos, Tower)> {
+  blocks
+    .iter()
+    .filter(|(_, saved)| saved.kind == Kind::Accumulator)
+    .filter_map(|(pos, _)| {
+      let tower = towers.get(pos).copied().unwrap_or(Tower::single(*pos));
+      (tower.controller == *pos).then_some((*pos, tower))
+    })
+    .collect()
 }
 
 /// The wire being laid this tick, for the renderer: upstream's `clientRenderHeldWire` half.
@@ -1214,7 +1249,10 @@ impl BlockPart for RelayShape {
   ) -> Option<Option<mod_api::BlockState>> {
     let face = event.context.face;
     let (vertical, facing) = if face == Direction::Up || face == Direction::Down {
-      (false, clockwise(yaw_facing(event.context.yaw)))
+      (
+        false,
+        clockwise(yaw_facing(placement_yaw(event.context.source))),
+      )
     } else {
       (true, face.opposite())
     };
@@ -4560,6 +4598,32 @@ mod tests {
     assert_eq!(counter_clockwise(Direction::North), Direction::West);
   }
 
+  #[test]
+  fn a_directional_placer_faces_the_yaw_of_its_direction() {
+    // At c666da0 `PlacementContext.yaw` moved into `PlacementSource`: a player keeps its
+    // view yaw, and a directional placer (a dispenser) reads as the yaw its direction faces.
+    assert_eq!(
+      placement_yaw(mod_api::PlacementSource::Player {
+        yaw: 90.0,
+        pitch: 0.0,
+        sneaking: false
+      }),
+      90.0
+    );
+    assert_eq!(
+      placement_yaw(mod_api::PlacementSource::Directional {
+        direction: Direction::North
+      }),
+      180.0
+    );
+    assert_eq!(
+      placement_yaw(mod_api::PlacementSource::Directional {
+        direction: Direction::East
+      }),
+      270.0
+    );
+  }
+
   // --- the small light connector -------------------------------------------
 
   #[test]
@@ -5432,6 +5496,74 @@ mod tests {
       pending.selections(),
       vec![(7, [1, 64, 2], 3, WireKind::Festive)],
       "the renderer publishes the selection with its kind"
+    );
+  }
+
+  /// One gauge per tower, on its controller: the jar's renderer returns unless `isController()`
+  /// (`ModularAccumulatorRenderer.renderDial`), so a 1x3 tower draws one dial, not three.
+  #[test]
+  fn a_tower_publishes_one_gauge_at_its_controller_not_one_per_block() {
+    let positions = at(&column([0, 64, 0], 3));
+    let towers = plan_towers(&positions);
+    let blocks: Vec<(Pos, Saved)> = positions
+      .iter()
+      .map(|pos| {
+        (
+          *pos,
+          Saved {
+            kind: Kind::Accumulator,
+            nbt: Compound::new(),
+          },
+        )
+      })
+      .collect();
+    let gauges = gauge_blocks(&blocks, &towers);
+    assert_eq!(
+      gauges.len(),
+      1,
+      "the jar draws a dial only for the controller (isController()), not for every part of a tower"
+    );
+    assert_eq!(gauges[0].0, [0, 64, 0], "the dial is the controller's");
+    assert_eq!(
+      gauges[0].1.capacity(),
+      3 * ACCUMULATOR_CAPACITY,
+      "the controller answers the whole tower's fill"
+    );
+  }
+
+  /// A single block is its own controller, and two disconnected towers each draw their own dial;
+  /// a block that is not an accumulator draws none.
+  #[test]
+  fn each_disconnected_tower_publishes_its_own_controller_and_singles_keep_theirs() {
+    let positions = at(&[[0, 64, 0], [0, 65, 0], [0, 66, 0], [5, 64, 0], [6, 64, 0]]);
+    let towers = plan_towers(&positions);
+    let mut blocks: Vec<(Pos, Saved)> = positions
+      .iter()
+      .map(|pos| {
+        (
+          *pos,
+          Saved {
+            kind: Kind::Accumulator,
+            nbt: Compound::new(),
+          },
+        )
+      })
+      .collect();
+    blocks.push((
+      [9, 64, 0],
+      Saved {
+        kind: Kind::Small,
+        nbt: Compound::new(),
+      },
+    ));
+    let gauges: Vec<Pos> = gauge_blocks(&blocks, &towers)
+      .into_iter()
+      .map(|(pos, _)| pos)
+      .collect();
+    assert_eq!(
+      gauges,
+      vec![[0, 64, 0], [5, 64, 0], [6, 64, 0]],
+      "one dial per tower at its controller, a single block's own, and none for a connector"
     );
   }
 }

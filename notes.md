@@ -3752,3 +3752,1826 @@ accumulator, read the mod's published fill from a second block's readout and ass
 matches `/createaddition info` at the same tick, with an unpowered/empty differential reading a
 different value.
 
+---
+
+## Slice 18 — the `7ec3f5b` re-cut and the blocked-family re-gate (0.2.17)
+
+### The slice, the gap lines and the tier fit
+
+From slice 17's `## Next slice`:
+
+> *"The goggles-style readout, the mode wrench and the `PhysicsBlock`/display-link source stay
+> **blocked**: they need Create's mod-to-mod API, which a package cannot reach … The next action for
+> the orchestrator is a **new pin's repin audit**: check whether a newer SDK stamps a mod-to-mod
+> capability surface (a typed read of another native mod's published state) that would unblock the
+> goggles/display source."*
+
+**Choice.** This slice runs that audit at the campaign pin `7ec3f5b` and re-cuts the port to it. It
+is the queued old-pin recut of a published MIT port, and the re-cut is not optional: measured at the
+gate, `https://dl.playhorizon.dev/sdk-0a875da…/sdk.json` answers HTTP **404** while the `7ec3f5b`
+assets answer **200**, and the hosted workflow fetches the SDK by the manifest pin.
+
+**Tier fit.** `deep` maintenance: no new block, item, entity, dimension or behaviour family; the
+same two `[[native.mixin]]` rows; the pin is an identity field. No earlier slice is redone.
+
+### The re-gate, measured at `7ec3f5b` (not inherited)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (script over `surface.json`) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0); macros/parts/capabilities unchanged |
+| the added traits | feature-type (`FeatureType`, `FeaturesRegistrar`, `FeatureContext`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, and prelude host groups (`DiagnosticsHost`, `HudLayersClientHost`, `ModSlotsServerHost`, …) — **none is a mod-to-mod surface** |
+| the added functions | `canonicalize_datapack_defaults`, `item::mod_slots::native_mod_slot_{changed,will_change}`, `permission::{check_contexts,check_node_name}`, `profiling::guard`, `project_data_map` |
+| SDK grep `display.?source|goggle|kinetic|stress|wrench` over the mod API | only an unrelated spear-animation doc line ("a spear override without kinetic data is refused"); no trait, hook or helper |
+| world-state read route | `Host::block_entity(level, pos)` + `Backend::block_entity_data(entity)` exist (the host area is byte-identical to `0a875da`), but they prove nothing without the other mod's block entities in the world; the e2e harness hosts only this package and a `horizon-mod.toml` has no dependency field to require Create |
+| Create's upstream port | publishes no Rust contracts: `publish = false`, no plugin registry, no dependency mechanism (`ports/_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+
+**Verdict:** all four families stay blocked, one row each:
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; the port's `/createaddition info` is the interface it can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### The re-cut
+
+`horizon-mod.toml`: `version = "0.2.17"`, `[native].horizon =
+"7ec3f5b46c2cd06bff377e8080bffef3e7edff19"` (mixins unchanged). None of the pin's breaking-list
+items is used by this port: grep over `src/` for `entity_inside`, `living_breathe`,
+`server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`,
+`SpecialModelPart` returns nothing. No Rust source changed.
+
+### Harness defects the hosted layout found (fixed in `tools/e2e.sh`)
+
+1. **The port root was computed from a campaign-shaped three-level `CLONE`.** The script is
+   `ports/<mod>/tools/e2e.sh` locally but `<repo>/tools/e2e.sh` on the hosted runner, so
+   `dirname $0/../../..` resolved to `/home/runner/work` and `parse_info.py` was looked up at
+   `/home/runner/work/tools/parse_info.py` (run 50165650757: `No such file or directory`). Now
+   `PORT` is the script's parent directory and `CLONE` is only derived when the campaign layout
+   exists.
+2. **The inverted SELFTEST leg printed no acceptance marker.** The hosted workflow accepts an
+   inverted leg only when its log carries `(selftest, must fail)` for `SELFTEST=1` (or
+   `(selftest: must fail)` for a family name); the port's deliberate failures said only
+   `FAIL: SELFTEST: …`, so run 50169813148 was rejected after three attempts even though the leg
+   exited 1 for the right reason. All seven deliberate failures now go through `selftest_fail`.
+
+### Red → green (hosted)
+
+| run | branch sha | verdict |
+|---|---|---|
+| 50162522290 (red) | `e6fcc83` | **ladder failure at the SDK fetch**: `curl: (22) The requested URL returned error: 404` for `sdk-0a875da…`, `##[error]Process completed with exit code 22`; e2e skipped on `needs: ladder` |
+| 50165650757 | `f4758e9` | ladder **success** (package x2 identical, `CHECK_EXIT=0`, `FITS_EXIT=0`); e2e failure: harness `PORT` path (defect 1) |
+| 50169813148 | `c24ff64` | ladder **success**; default e2e **PASS + `EXIT:0`**; SELFTEST leg rejected for the missing marker (defect 2) |
+| 50192809852 (green) | `97e0abc` | ladder **success**, e2e **success**: default PASS + `EXIT:0`, inverted SELFTEST FAIL + `EXIT:1` with `(selftest, must fail)` |
+
+The routed run is Groundbox: `ROUTE_DECISION backend=groundbox kind=full run=50192809852
+runner_label=groundbox-2vcpu-ubuntu-2404` (GitHub-hosted jobs were at 55 ≥ the 20-job limit). The
+push-triggered GitHub twin `50192748237` was auto-cancelled by the workflow's concurrency group when
+the routed dispatch started; it is not a failed attempt.
+
+### The 0.2.17 ladder (hosted, from the mirrored logs of run 50192809852)
+
+| Step | Result |
+|---|---|
+| fmt --check | `EXIT:0` |
+| cargo test | **123 passed**, 0 failed (`EXIT:0`) |
+| cargo clippy -D warnings | `EXIT:0` |
+| package build x2 | byte-identical, **223,527 B**, sha256 `44e0e302fa926fe3cf030354196932fbcf449bef566aaee62400c3b3229419a` |
+| `cargo horizon-mod check` | `EXIT:0` — `Nightly compatibility: exact-build-only ([[native.mixin]])`, pinned to `7ec3f5b` |
+| `cargo horizon-mod fits --build 7ec3f5b` | `7ec3f5b  made for`, `EXIT:0` |
+| e2e default (A–M) | PASS + `EXIT:0` |
+| e2e inverted `SELFTEST=1` | FAIL + `EXIT:1` — `FAIL: SELFTEST: the conservation assertion did not trip (selftest, must fail)` |
+
+The deployed package is the runner's: `gh-slice.sh mirror` verified it against
+`package-manifest.txt` and wrote it to `createaddition.hmod` (223,527 B, sha above).
+
+### Coverage added by this slice
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the unchanged suite re-ran green at the new pin |
+
+### Deviations of this slice (declared)
+
+1. **No new runtime rule**, so no unit-level red: the red is the hosted pin failure above (the old
+   pin cannot fetch its SDK), and the 123 existing tests are the regression guard re-run at the new
+   pin.
+2. **The selftest marker text is a workflow contract, not the jar's wording**; it is appended to
+   the deliberate-failure messages only and changes no assertion.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: headless (tools/e2e.sh drives the game headlessly through horizon-ctl and takes no screenshots: no ctl screenshot call and no --offscreen flag), no frames, no visual claim
+
+CI: backend=groundbox (ROUTE_DECISION backend=groundbox kind=full run=50192809852 runner_label=groundbox-2vcpu-ubuntu-2404); single backend: no other backend tried
+
+## Next slice
+
+Nothing new became workable at `7ec3f5b`: the four Create-interop families stay
+`blocked(no-mod-to-mod-api)` (re-gated above, with the pin's surface delta as evidence), so this port
+closes at this pin again. The next action for the orchestrator is another **pin's repin audit** only
+when a newer SDK stamps a mod-to-mod capability surface (or when Create's port publishes a Rust
+contract): if it does, a re-verification slice would replace the `blocked(no-mod-to-mod-api)` rows
+rather than start a new port. A concrete assertion for such a slice, once unblocked: place an
+accumulator, read the mod's published fill from a second block's readout and assert the parsed value
+matches `/createaddition info` at the same tick, with an unpowered/empty differential reading a
+different value.
+
+---
+
+## Top-up re-gate at `7ec3f5b` (2026-12-19, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From slice 18's `## Next slice` (quoted in the dispatch brief):
+
+> *"Nothing new became workable at `7ec3f5b`: the four Create-interop families stay
+> `blocked(no-mod-to-mod-api)` … The next action for the orchestrator is another **pin's repin
+> audit** only when a newer SDK stamps a mod-to-mod capability surface (or when Create's port
+> publishes a Rust contract)."*
+
+**Choice.** This dispatch re-runs the gate instead of trusting slice 18's numbers: the pin's
+surface delta is re-derived from both `surface.json`s, the `7ec3f5b` mod API is grepped again for
+the four families' symbols, the parent Create port's publishing state is re-measured today, and the
+jar inventory is re-read. It is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field. The four families stay
+`blocked(no-mod-to-mod-api)`.
+
+### The re-gate at `7ec3f5b` (measured at this gate; full transcript in
+`ports/_shared/evidence/createaddition/gate-topup-2026-12-19.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` | hooks 749→854, traits 219→244, handles 1,795→2,031, functions 63→70, types 1,656→1,934, behaviours 2→3; macros/parts/capabilities unchanged; every section +N −0 |
+| the added traits/functions/behaviour | feature-type, `PresetSpawnCenter`, `Profiles`, skin processors, permission nodes and prelude host groups; `canonicalize_datapack_defaults`, mod-slot changes, permission checks, `profiling::guard`, `project_data_map`, `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | only unrelated doc lines (a spear override without kinetic data; `mymod:wrench` as an item-id example); no trait, hook or helper |
+| SDK grep for Create's own names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits** |
+| world-state reads | `Host::block_entity` + `BlockEntities::block_entity_data` exist; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field |
+| Create's upstream port | `Delete228/create-horizon` `Cargo.toml` still says `publish = false` (`create-horizon-core 0.9.0`); no plugin registry, no dependency mechanism (`_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+| the jar's own referents | the display-source classes are in the jar (`CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource`); no goggle/wrench/physics entry |
+| the pin's breaking list against `src/` | 0 hits |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head: **0.2.16**; **open PR #2804** `Update createaddition
+  0.2.17` (head `submit/createaddition-0.2.17`, not merged) carries 0.2.17. It is therefore not
+  reusable and no new version is made.
+- The author repo's test branch is `test/github-actions-createaddition` at `5448f1b`.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), and `verify-sdk-package.py createaddition` re-verified it against
+that run's mirrored artifact at this gate. Dispatching the same bytes again would spend a hosted
+slot on a known result; this is the evidence-only shape the brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices (loaded; no Rust change)
+
+Visual: headless (tools/e2e.sh drives the game headlessly through horizon-ctl and takes no screenshots: no ctl screenshot call and no --offscreen flag), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+---
+
+## Top-up re-gate at `7ec3f5b` — second dispatch (2026-12-19, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"Nothing new became workable at `7ec3f5b`: the four Create-interop families stay
+> `blocked(no-mod-to-mod-api)` … The next action for the orchestrator is another **pin's repin
+> audit** only when a newer SDK stamps a mod-to-mod capability surface (or when Create's port
+> publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch rather than trusting the earlier
+2026-12-19 run or slice 18: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s,
+the mod API grep for the four families' symbols, the jar inventory, the pin's breaking list
+against `src/`, Create's publishing state and the registry/PR state were all measured again. It
+is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in
+`ports/_shared/evidence/createaddition/gate-topup-2026-12-19b.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854, traits 219→244, handles 1,795→2,031, functions 63→70, types 1,656→1,934, behaviours 2→3; macros/parts/capabilities unchanged; every section +N −0 |
+| the added traits/functions/behaviour | feature-type, `PresetSpawnCenter`, `Profiles`, skin processors, permission nodes, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`, `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; none reads another mod's published state (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | only doc-comment lines (kinetic weapons; `mymod:wrench` as an item-id example); no trait, hook, part or helper |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits** |
+| world-state reads | `Host::block_entity` + `Backend::block_entity_data` exist; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field |
+| Create's upstream port | `Delete228/create-horizon` `Cargo.toml`: `publish = false`, `create-horizon-core 0.9.0`; no plugin registry, no dependency mechanism (`_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+| the jar's own referents | `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` are in the jar; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability | `sdk-0a875da…/sdk.json` HTTP 404; `sdk-7ec3f5b…/sdk.json` HTTP 200 |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head: **0.2.16**; **open PR #2804** `Update createaddition
+  0.2.17` (head `submit/createaddition-0.2.17`, not merged) carries 0.2.17. No new version is made.
+- Author repo test branch `test/github-actions-createaddition` at `5448f1b`.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), and `verify-sdk-package.py createaddition` re-verifies it against
+that run's mirrored artifact at this gate.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (tools/e2e.sh drives the game headlessly through horizon-ctl and takes no screenshots: no ctl screenshot call and no --offscreen flag), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full)
+
+---
+
+## Top-up re-gate at `7ec3f5b` — third dispatch (2026-12-19, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a third time rather than trusting the
+two earlier 2026-12-19 runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both
+`surface.json`s, the mod API grep for the four families' symbols, the jar inventory, the pin's
+breaking list against `src/`, Create's publishing state and the registry/PR state were all
+measured again. It is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-19c.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854, traits 219→244, handles 1,795→2,031, functions 63→70, types 1,656→1,934, behaviours 2→3; macros/parts/capabilities unchanged; every section +N −0 |
+| the added traits/functions/behaviour | feature-type, `PresetSpawnCenter`, `Profiles`, skin processors, permission nodes, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; none reads another mod's published state (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 6 doc-comment lines only (kinetic weapons; `mymod:wrench` as an item-id example); no trait, hook, part or helper |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits** |
+| world-state reads | `Host::block_entity` + `BlockEntities::block_entity_data` exist, and the new `LevelRef::block_entities` is a world query over a box (`Backend::level_block_entities`); they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field (0 hits for `depend\|requires`) |
+| Create's upstream port | `Delete228/create-horizon` `Cargo.toml`: `publish = false`, `create-horizon-core 0.9.0`; no plugin registry, no dependency mechanism (`_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+| the jar's own referents | `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` are in the jar; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability | `sdk-0a875da…/sdk.json` HTTP 404; `sdk-7ec3f5b…/sdk.json` HTTP 200 |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head: **0.2.16**; **open PR #2804** `Update createaddition
+  0.2.17` (head `submit/createaddition-0.2.17`, `mergedAt: null`) carries 0.2.17. No new version is made.
+- Author repo test branch `test/github-actions-createaddition` at `5448f1b` (`git ls-remote`; the
+  `gh api` branch read answered HTTP 403, GitHub API rate limit, recorded as an observation delay).
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), and `verify-sdk-package.py createaddition` re-verifies it against
+that run's mirrored artifact at this gate.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (tools/e2e.sh drives the game headlessly through horizon-ctl and takes no screenshots: no ctl screenshot call and no --offscreen flag), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+---
+
+## Top-up re-gate at `7ec3f5b` — fourth dispatch (2026-12-19, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a fourth time rather than trusting the
+three earlier 2026-12-19 runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both
+`surface.json`s, the mod API grep for the four families' symbols, the jar inventory, the pin's
+breaking list against `src/`, Create's publishing state, the registry/PR state and the delivered
+package's identity were all measured again. It is the pin re-gate the queue asks for, and it
+changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-19d.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12 |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; none reads another mod's published state (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 11 lines, all doc comments/examples (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none**. The only loose name hit, `trait:prelude::DisplaysServerHost`, is the server host's `displays` area (display entities), not a display-source API |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` + `BlockEntities::block_entity_data`/`level_block_entities` exist; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits) |
+| Create's upstream port | `Delete228/create-horizon` `Cargo.toml`: `name = "create-horizon-core"`, `version = "0.9.0"`, `publish = false`; no plugin registry, no dependency mechanism (`_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+| the jar's own referents | 1,124 entries; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` are in the jar; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability | `sdk-0a875da…/sdk.json` HTTP 404; `sdk-7ec3f5b…/sdk.json` HTTP 200 |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head: **0.2.16** (published 2026-11-24); **open PR #2804**
+  `Update createaddition 0.2.17` (head `submit/createaddition-0.2.17`, `mergedAt: null`) carries 0.2.17.
+  No new version is made.
+- Author repo test branch `test/github-actions-createaddition` at `5448f1b`.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), and `verify-sdk-package.py createaddition` re-verified it at this
+gate against that run's mirrored artifact (1/1; its recorded evidence: 123 tests passed, 0 failed,
+clippy 0 warnings, `CHECK_EXIT=0`, `FITS_EXIT=0`). Dispatching the same bytes again would spend a
+hosted slot on a known result.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-19d.log` (the transcript). No
+package, manifest or Rust source changed; no new version.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (tools/e2e.sh drives the game headlessly through horizon-ctl and takes no screenshots: no ctl screenshot call and no --offscreen flag), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+---
+
+## Top-up re-gate at `7ec3f5b` — fifth dispatch (2026-12-21, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a fifth time rather than trusting the
+four earlier 2026-12-19 runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both
+`surface.json`s, the mod API grep for the four families' symbols, the jar inventory, the pin's
+breaking list against `src/`, Create's publishing state, the registry/PR state and the delivered
+package's identity were all measured again. It is the pin re-gate the queue asks for, and it
+changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in
+`ports/_shared/evidence/createaddition/gate-topup-2026-12-21.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12 |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; none reads another mod's published state (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 11 doc-comment lines only (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none** |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` + `BlockEntities::block_entity_data`/`level_block_entities` exist; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits) |
+| Create's upstream port | `Delete228/create-horizon` `Cargo.toml`: `name = "create-horizon-core"`, `version = "0.9.0"`, `publish = false`; no plugin registry, no dependency mechanism (`_shared/external/create-horizon-architecture.md` §4.1–§4.4) |
+| the jar's own referents | `createaddition-1.7.2.jar` (sha256 `71e9c3ac…3414`, 1,124 entries): 25 blockstates, 48 item models, 20 block loot tables, 152 recipes, 19 lang files (18 locale JSONs + `lang/py/lang_validator.py`); `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability | `sdk-0a875da…/sdk.json` HTTP 404; `sdk-7ec3f5b…/sdk.json` HTTP 200 |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` now carries **0.2.17** (published 2026-12-18): PR **#2804**
+  `Update createaddition 0.2.17` is **MERGED** (`mergedAt 2026-12-20T10:58:33Z`), and there is **no
+  open** `submit/createaddition-*` PR (`gh pr list --state open --search createaddition` → `[]`).
+  The entry is therefore current with the delivered package; no new version is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1** (package, provenance, hosted
+  sha/size, `CHECK_EXIT=0`, `FITS_EXIT=0`, runtime byte-identical, 123 tests passed, clippy 0
+  warnings, skills gate PASS).
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), and `verify-sdk-package.py createaddition` re-verified it at this
+gate against that run's mirrored artifact. Dispatching the same bytes again would spend a hosted
+slot on a known result; this is the evidence-only shape the brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-21.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so
+nothing needed cleaning.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e in this dispatch), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+## Top-up re-gate at `7ec3f5b` — sixth dispatch (2026-12-21, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a sixth time rather than trusting the
+five earlier runs: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s, the mod API
+grep for the four families' symbols, the jar inventory, the pin's breaking list against `src/`, the
+parent's state (now also the sibling `ports/create` in this tree), the registry/PR state and the
+delivered package's identity were all measured again. It is the pin re-gate the queue asks for, and
+it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in
+`ports/_shared/evidence/createaddition/gate-topup-2026-12-21b.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference by id) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12 |
+| the added traits/functions/behaviour | feature-type trio (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; none reads another mod's published state (`mod_slot_*` are item mod slots, `permission_*` are permission nodes, the rest vanilla surfaces) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 11 doc-comment lines only (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none** |
+| SDK grep Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** (grep exit 1) |
+| world-state reads | `Host::block_entity` + `BlockEntities::block_entity_data`/`level_block_entities` exist and return a neighbour's saved NBT — a **consumer** read only; `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits) |
+| the parent in this tree | `ports/create` (0.1.3, pin `7ec3f5b`) publishes `Speed`/`Capacity`/`Stress`/`NetworkStatus` in its block entities' NBT, so rotation can be **read**; a package still cannot link another package's crate (no published crate, no dependency field, no plugin registry — `ports/_shared/external/create-horizon-architecture.md` §4.1–§4.4) and the incidental `crate::game::<port>` path is forbidden |
+| the jar's own referents | `createaddition-1.7.2.jar` (sha256 `71e9c3ac…3414`, 1,124 entries): 25 blockstates, 48 item models, 96 block models, 20 loot tables, 152 createaddition recipes (+6 create recipes), 19 lang files (18 locale JSONs), 26 advancements, 275 classes, 134 textures; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; **0** goggle, wrench or physics entries |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability | both `surface.json`s cached locally (`ports/_shared/sdk/{0a875da,7ec3f5b}`); the package pins `7ec3f5b`, the campaign pin |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head `71d0f82a…`; its `mods/createaddition.toml` entry carries
+  **0.2.17** (`kind = "native-mod"`); PR **#2804** `Update createaddition 0.2.17` is **MERGED**
+  (`mergedAt 2026-12-20T10:58:33Z`), and there is **no open** `submit/createaddition-*` PR
+  (`gh pr list --state open --search createaddition` → `[]`). The entry is current with the
+  delivered package; no new version is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1** (package, provenance, hosted
+  sha/size, `CHECK_EXIT=0`, `FITS_EXIT=0`, runtime byte-identical, 123 tests passed, clippy 0
+  warnings, skills gate PASS).
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), and `verify-sdk-package.py createaddition` re-verified it at this
+gate against that run's mirrored artifact. Dispatching the same bytes again would spend a hosted
+slot on a known result; this is the evidence-only shape the brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| rotation half (produce/join) | `blocked(no-mod-to-mod-api)`; a consume-only Speed read is possible in principle but the port recorded that nothing here needs it and stress accounting would stay blind |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-21b.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so
+nothing needed cleaning.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e in this dispatch), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+## Shots closure for the default e2e leg (2026-12-21, harness only, no version change)
+
+### The slice and the gap line
+
+Follow-up dispatch on the top-up re-gate: `check-e2e-logs.py createaddition --strict --shots` exited 1
+on the pre-existing green in-game logs (no shot manifest; the default harness took no screenshot).
+Owner ruling 2026-12-19: every in-game slice captures screenshots in the same default e2e leg, and
+"the harness has no screenshot call" is not an acceptable headless reason. This slice closes that
+harness gap. **No product bytes changed**: `createaddition.hmod` is still 223,527 B, sha256
+`44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`, `horizon-mod.toml` still 0.2.17.
+
+### What changed (harness only: `tools/e2e.sh`)
+
+- The scenario launch stays `--headless`; the short capture leg at the end of the same default leg
+  sets `LAUNCH_RENDER=1`, which switches `launch()` to `--offscreen` (a screenshot needs a
+  renderer; `--headless` has none).
+- After every assertion the harness quits the scenario game, launches a fresh
+  `CreateAdditionShots` world offscreen, lays a 5x5 stone pad at `300,100`, places a fresh
+  three-high accumulator tower at `300,100..102`, reads it parsed (`tower 1x3`, `0/6000000 FE`),
+  teleports to `300.5,101,-4.5` with yaw 0 (the teleport's own rotation arguments set the camera),
+  and calls `ctl screenshot "$SHOT_DIR/accumulator-tower.png"`.
+- Two earlier hosted shapes were measured and rejected: running the **whole** scenario
+  `--offscreen` failed twice at random ctl calls (G6, `exited 3`; H, `exited 1`) - render load
+  makes the long timing-sensitive scenario flaky, and the headless shape is the one proven by
+  run 50192809852; and aiming with `ctl look-at-block` failed (`exited 1`), so the camera comes
+  from the teleport's rotation.
+
+### Hosted run (green)
+
+run **50802107158** (github, ubuntu-24.04, push-triggered on `test/github-actions-createaddition`,
+branch sha `6cc7b03`):
+
+- ladder success: `fmt --check` EXIT:0, `cargo test` **123 passed**, clippy `-D warnings` **0
+  warnings**, package x2 `BUILD_CMP=identical` (223,527 B, `44e0e302…`), `cargo horizon-mod check`
+  `CHECK_EXIT=0`, `fits` at `7ec3f5b` EXIT:0.
+- default e2e: `PASS` + `EXIT:0` (the whole A-M scenario, then the capture leg).
+- screenshot gate: `screenshot gate: 1 PNG frame(s) captured in the default e2e leg`.
+- inverted SELFTEST: `FAIL: SELFTEST: the conservation assertion did not trip (selftest, must fail)`
+  + `EXIT:1`.
+- mirrored package deployed back: 223,527 B, sha256 `44e0e302…` (`PACKAGE_DEPLOYED`), identical to
+  the delivered one.
+
+### Visual evidence
+
+Visual: screenshots read-open 1 frame(s), sha256 9e1edfe9eb6fca57b5d3a671a8e86251728ff5fb77a8b1217b58d14c7e1cdb82, verdict recorded, PNGs deleted
+The frame shows the End arena, the hotbar and the chat lines that place and read the tower
+(`Modular Accumulator at 300,100,0: 0/6000000 FE, tower 1x3 at 300,100,0`); the tower itself is
+only at the frame's right edge, so the verdict is **CORROBORATED-PARTIAL** - the image does not
+contradict the parsed 1x3 read but does not show the full three-part silhouette (likely the
+camera had not settled into a rendered frame yet; a re-capture should wait longer before
+`ctl screenshot`). Recorded with the hashes in
+`ports/_shared/evidence/createaddition/shots-50802107158/{shots-manifest.txt,verdict.txt}`;
+the PNG was deleted locally after the read.
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full run=50802107158 runner=ubuntu-24.04); single backend: no other backend tried
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (harness shell only; no Rust change)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again. The remaining follow-ups are harness polish,
+not port work: a re-capture with a longer settle before `ctl screenshot` so the tower is centred
+(the current verdict is CORROBORATED-PARTIAL). The next port slice is another pin's repin audit only
+when a newer SDK stamps a mod-to-mod capability surface (or Create's port publishes a Rust
+contract). Concrete assertion for such a slice, once unblocked: place an accumulator, read the
+mod's published fill from a second block's readout and assert the parsed value matches
+`/createaddition info` at the same tick, with an unpowered/empty differential reading a different
+value.
+
+---
+
+## Top-up re-gate at `7ec3f5b` — seventh dispatch (2026-12-22, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a seventh time rather than trusting the
+six earlier runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s,
+the mod API grep for the four families' symbols, the jar inventory, the pin's breaking list
+against `src/`, Create's publishing state, the registry/PR state and the delivered package's
+identity were all measured again. It is the pin re-gate the queue asks for, and it changes
+nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-22.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12 |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; a mod-to-mod/display/kinetic keyword scan over their ids matches **none** (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 10 lines, all doc comments/examples (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none**. The only loose name hit, `trait:prelude::DisplaysServerHost`, is the server host's `displays` area (display entities), not a display-source API |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` + `LevelHost::block_entity_data`/`Backend::block_entity_data` exist; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits) |
+| Create's upstream port (this tree) | `ports/create`: `create` **0.1.3**, `publish = false`, pin `7ec3f5b`; `_shared/external/create-horizon-architecture.md` §4.3: **no plugin registry or exported helpers**, and the native manifest has no dependency field |
+| the jar's own referents | `createaddition-1.7.2.jar` (sha256 `71e9c3ac…3414`, 1,124 entries): 25 blockstates, 48 item models, 20 block loot tables, 152 createaddition recipes + 6 create recipes, 18 lang JSONs; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability (measured now) | the cached `ports/_shared/sdk/7ec3f5b/sdk.json` (sha256 `01913d2f…`) is **byte-identical** to a fresh download of the release asset (HTTP 200, 65,503 B), so the cached channel is the live release; the `0a875da` asset also answers HTTP 200 now (an earlier gate recorded 404) — it changes nothing, the family checks are against `7ec3f5b` |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head `46b588ca…` carries **0.2.17**; PR **#2804**
+  `Update createaddition 0.2.17` is **MERGED** (`mergedAt 2026-12-20T10:58:33Z`), and there is **no
+  open** `submit/createaddition-*` PR (`gh pr list --state open --search createaddition` → `[]`).
+  The entry is current with the delivered package; no new version is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1**.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), with its harness screenshot leg proven in **run 50802107158**
+(`screenshot gate: 1 PNG frame(s) captured`), and `verify-sdk-package.py createaddition`
+re-verified the package at this gate against that run's mirrored artifact. Dispatching the same
+bytes again would spend a hosted slot on a known result; this is the evidence-only shape the
+brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-22.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so
+nothing needed cleaning.
+
+Skills: superpowers/using-superpowers, verification-before-completion; BeautifulRust/rust-best-practices (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e in this dispatch), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full, and its screenshot leg is run 50802107158 backend=github)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+---
+
+## Top-up re-gate at `7ec3f5b` — eighth dispatch (2026-12-22, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch an eighth time rather than trusting the
+seven earlier runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s,
+the mod API grep for the four families' symbols, the jar inventory, the pin's breaking list against
+`src/`, Create's publishing state, the registry/PR state and the delivered package's identity were
+all measured again. It is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-22b.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12 |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; a mod-to-mod/display/kinetic keyword scan over their ids matches **none** (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 10 lines, all doc comments/examples (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none** |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` + `LevelHost::block_entity_data`/`Backend::block_entity_data` exist; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits) |
+| Create's upstream port (this tree) | `ports/create`: `create` **0.1.3**, `publish = false`, pin `7ec3f5b`; `_shared/external/create-horizon-architecture.md` §4.3: **no plugin registry or exported helpers**, and the native manifest has no dependency field |
+| the jar's own referents | `createaddition-1.7.2.jar` (sha256 `71e9c3ac…3414`, 1,124 entries): 25 blockstates, 48 item models, 20 block loot tables, 148 `createaddition` recipes + 6 injected `create` recipes, 18 lang JSONs; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability (measured now) | the cached `ports/_shared/sdk/7ec3f5b/sdk.json` (sha256 `01913d2f…`) is **byte-identical** to a fresh download of the release asset (HTTP 200); the `0a875da` asset answered **HTTP 404** in this run (the seventh dispatch saw 200 an hour earlier) — the comparison baseline is the cached local `0a875da` surface, so remote flakiness changes nothing |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head `6c040b60…` carries **0.2.17** (`kind = "native-mod"`,
+  `owners = ["AdLf0208"]`); PR **#2804** `Update createaddition 0.2.17` is **MERGED**
+  (`mergedAt 2026-12-20T10:58:33Z`), and there is **no open** `submit/createaddition-*` PR (title
+  search `[]`, branch filter `[]`). The entry is current with the delivered package; no new version
+  is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1** (123 tests passed, clippy 0 warnings,
+  `CHECK_EXIT=0`, `FITS_EXIT=0`, runtime byte-identical, skills gate PASS), exit 0.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), with its harness screenshot leg proven in **run 50802107158**
+(`screenshot gate: 1 PNG frame(s) captured`), and `verify-sdk-package.py createaddition`
+re-verified the package at this gate against that run's mirrored artifact. Dispatching the same
+bytes again would spend a hosted slot on a known result; this is the evidence-only shape the
+brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-22b.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so
+nothing needed cleaning.
+
+Skills: superpowers/using-superpowers, writing-plans, verification-before-completion; BeautifulRust/rust-best-practices (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e in this dispatch), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full, and its screenshot leg is run 50802107158 backend=github)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+## Top-up re-gate at `7ec3f5b` — ninth dispatch (2026-12-22, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a ninth time rather than trusting the
+eight earlier runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s,
+the mod API grep for the four families' symbols, the jar inventory, the pin's breaking list against
+`src/`, Create's publishing state, the registry/PR state and the delivered package's identity were
+all measured again. It is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-22c.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12 |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`, `feature::RandomSource`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; a mod-to-mod/display/kinetic keyword scan over their ids matches **none** (`mod_slot_*` are item mod slots) |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 10 lines, all doc comments/examples (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none**. The loose `display` name hits are display entities, advancement displays and GUI display handles (`trait:prelude::DisplaysServerHost` is the server host's display-entity area) |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` and the block-entity data reads exist in the API source; they prove nothing without the other mod's block entities in the world, and a `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits in the port, 0 in the pin's native-mods doc) |
+| Create's upstream port (this tree) | `ports/create`: `create` **0.1.3**, `publish = false`, pin `7ec3f5b`; `_shared/external/create-horizon-architecture.md` §4.3: **no plugin registry or exported helpers**, and the manifest has no dependency field |
+| the jar's own referents | `createaddition-1.7.2.jar` (sha256 `71e9c3ac…3414`, 1,124 entries): 25 blockstates, 48 item models, 20 block loot tables, 152 `createaddition` recipes + 6 injected `create` recipes, 18 lang JSONs; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability (measured now) | both release assets answer HTTP 200 (`sdk-0a875da…/sdk.json`, `sdk-7ec3f5b…/sdk.json`), and the cached `ports/_shared/sdk/7ec3f5b/sdk.json` (sha256 `01913d2f…`) is **byte-identical** to a fresh download of the live asset |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head `6c040b607041505c4e51db7a39fa727c511ae574` carries **0.2.17**
+  (`kind = "native-mod"`, `owners = ["AdLf0208"]`); PR **#2804** `Update createaddition 0.2.17` is
+  **MERGED** (`mergedAt 2026-12-20T10:58:33Z`), and there is **no open** `submit/createaddition-*` PR
+  (title search `[]`, branch filter `[]`). The entry is current with the delivered package; no new
+  version is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1** (package, provenance, hosted sha/size,
+  `CHECK_EXIT=0`, `FITS_EXIT=0`, runtime byte-identical, 123 tests passed, clippy 0 warnings, skills
+  gate PASS), exit 0.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), with its harness screenshot leg proven in **run 50802107158**
+(`screenshot gate: 1 PNG frame(s) captured`), and `verify-sdk-package.py createaddition`
+re-verified the package at this gate against that run's mirrored artifact. Dispatching the same
+bytes again would spend a hosted slot on a known result; this is the evidence-only shape the
+brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-22c.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so
+nothing needed cleaning.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran this dispatch: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e was executed), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full, and its screenshot leg is run 50802107158 backend=github)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+## Top-up re-gate at `7ec3f5b` — tenth dispatch (2026-12-22, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch a tenth time rather than trusting the
+nine earlier runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s,
+the mod API grep for the four families' symbols, the jar inventory, the pin's breaking list against
+`src/`, Create's publishing state, the registry/PR state and the delivered package's identity were
+all measured again. It is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-22d.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12; no removal in any section |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`, `feature::RandomSource`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups; `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; a broad `mod|display|kinetic|stress|wrench` scan matches 6 ids **by substring only** (`command_block_modification_limit`, `entity_enter_love_mode_pre`, `mod_slot_{changed,will_change}`, `modify_baking_result`, `player_game_mode_cause`) — vanilla surfaces, none reads another mod's published state |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` | 10 lines, all doc comments/examples (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **none**; the loose `display` name hits are display entities, advancement displays and GUI handles (`trait:prelude::DisplaysServerHost` is the server host's display-entity area) |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` (`parts/fluids.rs:381`, `parts/items.rs:778`) and `LevelHost::block_entity_data`/`Backend::block_entity_data` exist; they are a **consumer** read of a neighbour's saved NBT and prove nothing without the other mod's block entities in the world; `horizon-mod.toml` has no dependency field (`depend\|requires`: 0 hits; the 4 substring lines in the pin's native-mods doc are "independent"/build-dependency prose, not a mod dependency field) |
+| Create's upstream port (this tree) | `ports/create`: `create` **0.1.3**, `publish = false`, pin `7ec3f5b`; `_shared/external/create-horizon-architecture.md` §4.3: **no plugin registry or exported helpers**, and the manifest has no dependency field |
+| the jar's own referents | `createaddition-1.7.2.jar` (sha256 `71e9c3ac…3414`, 1,124 entries): 25 blockstates, 48 item models, 20 block loot tables, 152 `createaddition` recipes + 6 injected `create` recipes, 18 lang JSONs; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; no goggle, wrench or physics entry |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability (measured now) | `sdk-0a875da…/sdk.json` answered **HTTP 404** this run (it flips between 404 and 200 between runs; the baseline is the cached local surface), `sdk-7ec3f5b…/sdk.json` **HTTP 200**; the cached `ports/_shared/sdk/7ec3f5b/sdk.json` (sha256 `01913d2f…`) is **byte-identical** to a fresh download of the live asset |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head `c4fb0f29e47010558606b6e8eead23cfa8c3687a` carries **0.2.17**
+  (`kind = "native-mod"`, `name = "Create Crafts & Additions"`, `owners = ["AdLf0208"]`); PR **#2804**
+  `Update createaddition 0.2.17` is **MERGED** (`mergedAt 2026-12-20T10:58:33Z`), and there is **no
+  open** `submit/createaddition-*` PR (title search `[]`, branch filter `[]`). The entry is current
+  with the delivered package; no new version is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1** (package, provenance, hosted sha/size
+  against run-50802107158, `CHECK_EXIT=0`, `FITS_EXIT=0`, runtime byte-identical, 123 tests passed,
+  clippy 0 warnings, skills gate PASS), exit 0.
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly
+the one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed,
+package ×2 byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted
+`SELFTEST=1` `FAIL` + `EXIT:1`), with its harness screenshot leg proven in **run 50802107158**
+(`screenshot gate: 1 PNG frame(s) captured`), and `verify-sdk-package.py createaddition` re-verified
+the package at this gate against that run's mirrored artifact. Dispatching the same bytes again
+would spend a hosted slot on a known result; this is the evidence-only shape the brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-22d.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so nothing
+needed cleaning.
+
+Skills: superpowers/using-superpowers, writing-plans, verification-before-completion; BeautifulRust/rust-best-practices (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran this dispatch: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e was executed), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full, and its screenshot leg is run 50802107158 backend=github)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+## Top-up re-gate at `7ec3f5b` — eleventh dispatch (2026-12-22, evidence only, no version change)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch re-derives the gate from scratch an eleventh time rather than trusting the
+ten earlier runs or slice 18: the `0a875da` → `7ec3f5b` set difference over both `surface.json`s,
+the mod API grep for the four families' symbols, the jar inventory, the pin's breaking list against
+`src/`, Create's publishing state, the registry/PR state and the delivered package's identity were
+all measured again. It is the pin re-gate the queue asks for, and it changes nothing.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family and no Rust source change; the pin is an identity field.
+
+### The re-gate at `7ec3f5b` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-22e.log`)
+
+| check | result |
+|---|---|
+| surface delta `0a875da` → `7ec3f5b` (set difference by id over both cached `surface.json`s) | hooks 749→854 (+105 −0), traits 219→244 (+25 −0), handles 1,795→2,031 (+236 −0), functions 63→70 (+7 −0), types 1,656→1,934 (+278 −0), behaviours 2→3 (+1 −0); macros 4→4, parts 6→6, capabilities 12→12; **0 removed ids in any section** |
+| the added traits/functions/behaviour | feature-type (`FeatureContext`/`FeatureType`/`FeaturesRegistrar`, `feature::RandomSource`), `PresetSpawnCenter`, `Profiles`, `SkinProcessor(s)`, `permission::PermissionNodes`, prelude host groups (diagnostics, HTTP server, HUD layers, merchandising, mod slots, payloads, recordings/replay, scoreboard, text, title request, window icon, …); `canonicalize_datapack_defaults`, `mod_slot_{changed,will_change}`, permission checks, `profiling::guard`, `project_data_map`; `water_cauldron_holder` — **none is a mod-to-mod surface** |
+| the 105 added hooks | all re-listed from the set difference; the substring scan `mod\|display\|kinetic\|stress\|wrench` matches 6 ids only (`command_block_modification_limit`, `entity_enter_love_mode_pre`, `mod_slot_{changed,will_change}`, `modify_baking_result`, `player_game_mode_cause`) — vanilla surfaces, none reads another mod's published state |
+| SDK grep `display.?source\|goggle\|kinetic\|stress\|wrench` over `api-source` | 10 lines, all doc comments/examples (kinetic weapons; `mymod:wrench` as an item-id example); the strict surface-id grep returns **0** for each of the five patterns |
+| SDK grep for Create's names (`GogglesItem`, `BlockEntityInfoProvider`, `IWrenchable`, `PhysicsBlock`, `DisplaySource`, `PercentOrProgressBarDisplaySource`) | **0 hits each** |
+| world-state reads | `Host::block_entity` and `LevelHost`/`Backend::block_entity_data` exist in the API source (generated host imports, e.g. `Host::block_entity#695575bea5991467`); they are a **consumer** read of a neighbour's saved NBT and prove nothing without the other mod's block entities in the world; `horizon-mod.toml` has no dependency field (`depend\|requires` in `src/`+manifest: 1 substring hit, "independently" in a doc comment) |
+| Create's upstream port (this tree) | `ports/create`: `create` **0.1.3**, pin `7ec3f5b`, `Cargo.toml` `publish = false`; `_shared/external/create-horizon-architecture.md` §4.3: **no plugin registry or exported helpers** |
+| the jar's own referents | `createaddition-1.7.2.jar` sha256 `71e9c3ac…3414`, 1,124 entries: 25 blockstates, 48 item models, 96 block models, 20 block loot tables, 148 recipe JSONs (+2 `.json.disabled`) in `data/createaddition/recipe/` and 6 `data/create/recipe/` JSONs, 18 lang JSONs, 164 textures, 275 classes, 26 advancement JSONs; `CADisplaySources`, `ModularAccumulatorDisplaySource`, `DigitalAdapterDisplaySource` present; **0** goggle/wrench/physics entries |
+| the pin's breaking list against `src/` | 0 hits (`entity_inside`, `living_breathe`, `server_list_ping`, `scaffolding_collision`, `GeneralEntityCategory`, `SceneBlock`, `SpecialModelPart`) |
+| pin availability (measured now) | `sdk-0a875da…/sdk.json` answered **HTTP 404** this run (it flips between runs; the cached local surface is the baseline), `sdk-7ec3f5b…/sdk.json` **HTTP 200**; the cached `ports/_shared/sdk/7ec3f5b/sdk.json` (sha256 `01913d2ff7…66e6`) is **byte-identical** to a fresh download of the live asset |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`) |
+
+**Verdict, one row per family (unchanged):**
+
+| family | status at `7ec3f5b` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — Create's `GogglesItem`/`BlockEntityInfoProvider`; `/createaddition info` is the interface the port can give |
+| mode wrench | `blocked(no-mod-to-mod-api)` — Create's `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — `PercentOrProgressBarDisplaySource`/`DisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (the identity, `horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16 (not an identity field).
+- `horizon-rust/horizon-mods` `main` head `976e21050fe84ea0c2bf4574e8b878257ab9ec1b` carries **0.2.17**
+  (`kind = "native-mod"`, `name = "Create Crafts & Additions"`, `owners = ["AdLf0208"]`, `license = "MIT"`,
+  sha256 `44e0e302…` = the delivered package); there is **no open** `submit/createaddition-*` PR
+  (`gh pr list --state open --search createaddition` → `[]`). The entry is current with the delivered
+  package; no new version is made or needed.
+- `verify-sdk-package.py createaddition` at this gate: **1/1**, exit 0 (package, provenance
+  `run-50802107158`, hosted sha/size match, `CHECK_EXIT=0`, `FITS_EXIT=0`, runtime byte-identical
+  `03721ca4a95d`, package matches the tree, R9 clean, 123 tests passed, clippy 0 warnings, skills gate PASS).
+
+### Why there is no new hosted run
+
+No product bytes changed, so there is no new package to build. The delivered package is exactly the
+one the hosted pipeline accepted in **run 50192809852** (ladder `EXIT:0`, 123 tests passed, package ×2
+byte-identical, `check`/`fits` `EXIT:0`, default e2e `PASS` + `EXIT:0`, inverted `SELFTEST=1` `FAIL` +
+`EXIT:1`), with its harness screenshot leg proven in **run 50802107158** (`screenshot gate: 1 PNG
+frame(s) captured`), and `verify-sdk-package.py createaddition` re-verified the package at this gate
+against that run's mirrored artifact. Dispatching the same bytes again would spend a hosted slot on a
+known result; this is the evidence-only shape the brief allows.
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `7ec3f5b` (re-gated) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance run is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-22e.log` (the transcript). No
+package, manifest or Rust source changed; no new version; no build artefact was created, so nothing
+needed cleaning.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port (loaded; no Rust change)
+
+Visual: headless (no in-game leg ran this dispatch: evidence-only pin re-gate, blocked(no-mod-to-mod-api); no hosted run and no e2e was executed), no frames, no visual claim
+
+CI: backend=none (no CI dispatch in this evidence-only pin re-gate: no product bytes changed, so no new hosted run was needed; the delivered 0.2.17 package's acceptance is run 50192809852 with ROUTE_DECISION backend=groundbox kind=full, and its screenshot leg is run 50802107158 backend=github)
+
+## Next slice
+
+No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+mod-to-mod API, so the port closes at this pin again and this slice proposes no new port work.
+The next action is another **pin's repin audit** only when a newer SDK stamps a mod-to-mod
+capability surface (or Create's port publishes a Rust contract); if it does, a re-verification
+slice would replace the `blocked(no-mod-to-mod-api)` rows rather than start a new port. Concrete
+assertion for such a slice, once unblocked: place an accumulator, read the mod's published fill
+from a second block's readout and assert the parsed value matches `/createaddition info` at the
+same tick, with an unpowered/empty differential reading a different value.
+
+## Top-up re-gate at `c666da0` — twelfth dispatch (2026-12-23, evidence only, no version change) - blocked(c666da0:direct-build-refuses-native-mixins)
+
+### The slice, the gap lines and the tier fit
+
+From the port's own `## Next slice` (quoted in the dispatch brief):
+
+> *"No family in the jar is both inside the `deep` tier and reachable at `7ec3f5b` without Create's
+> mod-to-mod API … The next action is another **pin's repin audit** only when a newer SDK stamps a
+> mod-to-mod capability surface (or Create's port publishes a Rust contract)."*
+
+**Choice.** This dispatch is that repin audit at the adopted campaign pin **`c666da0`** (+ mixins
+`4b21053b`, launcher 0.2.114, game 26.3): every blocked row was re-measured against the new SDK
+surface and source, the parent Create ports were re-read, the port was mechanically re-cut, and a
+hosted green was attempted. The re-gate changes no family, and the re-cut attempt ended on a
+measured build-policy refusal (below), so no version was made.
+
+**Tier fit.** `deep` maintenance, evidence only: no block, item, entity, dimension or behaviour
+family was added; the four Create-interop families stay blocked, and the already-ported FE half
+unchanged.
+
+### The re-gate at `c666da0` (measured in this dispatch; transcript in `ports/_shared/evidence/createaddition/gate-topup-2026-12-23.log`)
+
+| check | result |
+|---|---|
+| pin identity | Horizon `c666da0ce8ba97d5542e9d321d40f9df10455e29` + mixins `4b21053b491513f3991272cca1898e39889de06c`, launcher 0.2.114, game 26.3; SDK staged from `ports/_shared/sdk/c666da0/` |
+| surface delta `7ec3f5b` → `c666da0` (`ARCHITECTURE.md` §5; `var/migration/repin-assessment-20261223.md`) | hooks 854→938 (+84, 0 removed, 4 hash-changed: `can_survive`, `living_breathe`, `state_for_placement`, `use_animation`), handles 2,031→2,480 (+449, 7 hash-changed), types 1,934→2,186 (+252, 7), traits 244→278 (+34), functions 70→76 (+6), capabilities 12→13 (+`horizon:kinetic`); 1,304 changed entries, 253 migration notes, `surface.source = "breaking"` |
+| the four Create-interop families at the new SDK (`grep -rn` over `ports/_shared/sdk/c666da0/crates`) | `GogglesItem` **0**, `BlockEntityInfoProvider` **0**, `IWrenchable` **0**, `PhysicsBlock` **0**, `DisplaySource` **0**, `PercentOrProgressBarDisplaySource` **0**, `DisplayLink` **0** — unchanged from `7ec3f5b` |
+| the jar's own referents (`createaddition-1.7.2.jar`, kept) | 1,124 entries; `CADisplaySources` 1, `ModularAccumulatorDisplaySource` 1, `DigitalAdapterDisplaySource` 1 classes; `Goggles`/`IWrenchable`/`PhysicsBlock`/`DisplayLink` **0** each |
+| the one new cross-mod bridge | `horizon:kinetic` (`kinetic.rs:480`) with `KineticHandler` (`:468`), `kinetic_graph_at` (`:516`), `kinetic_info_at` (`:549`), `kinetic_speed_at` (`:560`), `advance_angle` (`:276`): a **kinetic-only** capability. The SDK's own doc names "a rotation block in a Create Crafts & Additions port" as a consumer, but "the game itself answers no default — every network block is a mod's, registered by its mod" |
+| providers of `horizon:kinetic` in this tree (`grep -rln` over `ports/*/src`) | **0 ports** |
+| parent state | `create_reborn` **0.1.38**, already re-cut at `c666da0`, but **0** hits for `KineticHandler`/`horizon:kinetic` in its `src/` (its kinetic solver is internal); `create` 0.1.3 likewise **0**. The parent does not answer the capability yet, so the rotation half stays `blocked(parent-surface)` |
+| this port's used set against the c666da0 surface (delivered `uses.json`, 578 entries) | **3 missing** (`game:fn:horizon_mod_render::render::{world_drawn,render_needs}` — both are now stamped hooks; `PlacementContext.yaw` — moved into `PlacementSource`), **3 changed** (`Registrar::block_capability_before_game`, `hook:state_for_placement` v2, `BlockPart::neighbor_changed` v3) |
+| the re-cut's hosted red (run **51356349137**, sengi) | 7 compile errors: `neighbor_changed` host `LevelTicksHost` → `LevelWriteHost` ×3; `ModEnergyBuffer` missing field `facing`; no field `yaw` on `PlacementContext`; `block_capability_before_game` closure 4 → 6 arguments ×2. `EXIT:101` |
+| the adapted tree hosted at `c666da0` (run **51360375335**, github) | fmt `EXIT:0`; unit **124 passed, 0 failed** `EXIT:0` (123 + the new `a_directional_placer_faces_the_yaw_of_its_direction`); clippy `EXIT:0`, 0 warnings; **package build `EXIT:1`** |
+| the package build refusal (c666da0) | `error: createaddition: uses game-modifying native features ([[native.mixin]]) which are not yet supported by direct `cargo horizon-mod build`` — `cargo-horizon-mod/src/dev.rs:140`, from `changes_game` (`horizon-mod-package/src/index/native.rs:165`), which refuses `[[native.mixin]]`, `[[native.module]]`, `[[native.bridge]]`, `[[native.state]]` and `[[native.loop]]` for the direct build. The pin's launcher (`native-build`) is the documented builder for mixin rows (`docs/modding/src/how-to/native-mods/04-what-the-launcher-does.md` step 6); the hosted package duty is the direct build |
+| gates | `licence-gate.py` exit 0 (`MIT status=ported -> dispatchable`); `dispatch-gate.py` exit 0 (`OURS on main: publish an Update, never an Add`); `precheck-mod.py` exit 0 (already ported, continuation only) |
+
+**Verdict, one row per family:**
+
+| family | status at `c666da0` |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` — no `GogglesItem`/`BlockEntityInfoProvider` in the SDK; `/createaddition info` is the interface the port gives |
+| mode wrench | `blocked(no-mod-to-mod-api)` — no `IWrenchable`; `/createaddition mode` is the stand-in |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` — Create's block, absent from this harness |
+| display-link source | `blocked(no-mod-to-mod-api)` — no `DisplaySource`/`PercentOrProgressBarDisplaySource`; the accumulator's comparator output and gauge renderer are the port's own display |
+| rotation half (motor, alternator, rolling mill, tesla coil, servo motor, `charging/`) | `blocked(parent-surface)` — `horizon:kinetic` exists, but no port (create_reborn included) registers a provider |
+
+### Package and registry state at this gate
+
+- Delivered: `createaddition.hmod` **223,527 B**, sha256
+  `44e0e302fa926fe3cf030354196932fbcf449bef566aaee624b00c3b3229419a`; `horizon-mod.toml` **0.2.17**
+  (`horizon = 7ec3f5b…`, `mixins = e59da90…`), `Cargo.toml` 0.2.16.
+- `horizon-rust/horizon-mods` `main` head `8ef265a0ec27c424c34a6f71cc09e7e7cc0c63fb` carries **0.2.17**
+  (`kind = "native-mod"`, `owners = ["AdLf0208"]`, sha256 `44e0e302…` = the delivered package); there
+  is **no open** `submit/createaddition-*` PR. The next unused version is **0.2.18**; nothing was
+  published, bumped or opened.
+- `verify-sdk-package.py createaddition`: **1/1**, exit 0 after the tree was restored (package ==
+  tree, hosted provenance, 123 tests passed, clippy 0 warnings, check/fits exit 0, skills gate PASS).
+
+### Why there is no new version
+
+The re-cut was applied and measured (runs above): the source adapts cleanly to `c666da0` (124
+tests, clippy 0), but the pin's direct package build refuses this port's `[[native.mixin]]` rows, so
+no `.hmod` can be produced by the hosted pipeline. The renderer's supported replacement at this pin
+is the mod render pipeline (`RenderPipeline` + `WorldDrawContext::pipeline_quads`), which is a slice
+of its own (next section). A workaround that drops the wire/gauge renderer would regress a tested
+family, so none was taken. The tree was restored to the delivered bytes; the adaptation is kept as
+`ports/_shared/evidence/createaddition/c666da0-adaptation.patch` for that slice. `.horizon/sdk/`
+stays staged at `c666da0`, and `tools/e2e.sh`'s `PIN_BIN` default now names
+`ports/_shared/bin/horizon-c666da0` (the only shared pair on disk).
+
+### Coverage (unchanged by this slice)
+
+| family | status |
+|---|---|
+| goggles-style readout | `blocked(no-mod-to-mod-api)` at `c666da0` (re-gated) |
+| mode wrench | `blocked(no-mod-to-mod-api)` at `c666da0` (re-gated) |
+| `PhysicsBlock` | `blocked(no-mod-to-mod-api)` at `c666da0` (re-gated) |
+| display-link source | `blocked(no-mod-to-mod-api)` at `c666da0` (re-gated) |
+| rotation half | `blocked(parent-surface)` at `c666da0` (no `horizon:kinetic` provider) |
+| every earlier family (A–M) | **tested** — the delivered 0.2.17 package's acceptance is unchanged |
+
+### Files changed by this slice
+
+`ports/createaddition/notes.md` (this section), `var/migration/slice-createaddition-topup.md` (the
+report), `ports/_shared/evidence/createaddition/gate-topup-2026-12-23.log` (the transcript) and
+`c666da0-adaptation.patch` (the re-cut adaptation, not applied), `ports/createaddition/tools/e2e.sh`
+(`PIN_BIN` default to the c666da0 shared pair; not packed). No package, manifest version or packed
+Rust source changed: the re-cut was applied for measurement and restored to the delivered bytes.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices, rust-review, rust-port
+
+Visual: headless (no in-game leg ran: at c666da0 the ladder reached package duty but the direct package build refuses this port's [[native.mixin]] rows, so the e2e job was skipped and no frame was captured), no frames, no visual claim
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried (the TDD red run 51356349137 was routed to sengi by availability routing; no backend failed, and no in-game leg ran)
+
+## Slice 19 — the wire renderer on the mod render pipeline (0.2.18)
+
+### The slice, and the gap lines it comes from
+
+From this file's `c666da0` top-up:
+
+> *"the renderer's supported replacement at this pin is the mod render pipeline
+> (`RenderPipeline` + `WorldDrawContext::pipeline_quads`), which is a slice of its own"*
+
+and the measured package-build refusal:
+
+> `error: createaddition: uses game-modifying native features ([[native.mixin]]) which are not yet
+> supported by direct cargo horizon-mod build` — `cargo-horizon-mod/src/dev.rs:140`
+
+**Choice.** The wire/gauge renderer was the port's only `[[native.mixin]]` (two rows: a HEAD patch
+of `horizon_mod_render::render::world_drawn` and one of `render_needs`). At `c666da0` the direct
+package build refuses any `[[native.mixin]]` row, so the renderer had to move to the stamped
+route or the port could not produce a package at all. The stamped replacement is the mod render
+pipeline, and the geometry it needs was already in `src/render.rs`.
+
+**Tier fit.** `deep`: the client half of the wire family (a custom renderer) through the SDK's
+own pipeline API; no new block, item, entity or dimension.
+
+### The SDK facts this needed (`c666da0`)
+
+- `Hooks::register_render_pipelines` (client, collect, `out = pipelines`) registers a
+  `RenderPipeline` as plain data: an id, a WGSL fragment shader in the mod's assets, a blend mode
+  and a depth mode. No GPU object crosses the mod API.
+- `RenderAssets::render_pipeline(&Identifier)` resolves the handle in `client_setup` and again in
+  `client_resources_reloaded` (a reload rebuilds every pipeline; an old handle is `Stale`).
+- `WorldDrawContext::pipeline_quads(pipeline, &[PipelineQuad])` submits world-space quads from
+  `submit_custom_geometry` (drawn at `AfterLevel`, after the world, with its depth buffer).
+  `PipelineQuad` is four world-space corners, one texture coordinate per corner and **one**
+  `0xAARRGGBB` colour per quad; the shader's `PipelineInput` has `uv`, `color` and `position` and
+  no lightmap input.
+
+### What it does
+
+- The two `[[native.mixin]]` rows and `src/mixins/{world_drawn,render_needs}.rs` are gone;
+  `horizon-mod.toml` has no `[native.*]` rows left.
+- `src/lib.rs` registers the pipeline `createaddition:wire`
+  (`RenderPipeline::new(id, id, PipelineBlend::Translucent, WorldDepth::Tested)`), resolves its
+  handle in `client_setup`/`client_resources_reloaded`, and submits the quads from
+  `submit_custom_geometry`.
+- `src/render.rs` now emits `PipelineQuad`s in world space (`wire_quads`, `held_quads`,
+  `gauge_quads`) instead of clip-space vertices: the engine projects, clips and depth-tests the
+  quads, so the port no longer carries a view-projection matrix, a wgpu pipeline or a vertex
+  buffer. The catenary, the cross-section, the 0.7 alternating shade and the jar's lightmap
+  interpolation are unchanged arithmetic.
+- The per-corner brightness (0.7 shade × the lightmap factor) travels in `uv.y` and
+  `assets/createaddition/shaders/pipeline/wire.wgsl` multiplies it into the quad's colour. It is
+  the same per-corner product the old vertex colours carried (the base colour is constant within
+  a quad), so the lightmap is carried, not lost: **no stated difference**.
+- `tools/e2e.sh`: the default leg now lays a copper wire between two connectors in the offscreen
+  capture session and asserts copper-coloured pixels with the wire and none after
+  `/createaddition unlink` (see *In-game*).
+
+### Red → green (TDD)
+
+Three hosted reds were run; the first two are formatting-only and are recorded as such, not as
+test evidence:
+
+| run | conclusion | what it proves |
+|---|---|---|
+| 51385526566 | failure | rustfmt wanted two chains wrapped; the tests never ran |
+| 51390489661 | failure | the same, two more formatting sites |
+| **51400731391** | **failure** | **the TDD red**: `test result: FAILED. 112 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out` → `EXIT:101`; fmt `EXIT:0` |
+
+The seven failing tests were the five new pipeline tests plus the two adapted ones
+(`a_vertical_wire_is_drawn_without_a_division_by_zero`,
+`a_festive_wire_carries_its_string_of_lights_and_the_others_do_not`) against the stub
+implementations returning no quads.
+
+### The hosted green (run 51409936786, GitHub-hosted `ubuntu-24.04`)
+
+| step | result |
+|---|---|
+| fmt | `EXIT:0` |
+| unit tests | **119 passed, 0 failed** `EXIT:0` |
+| clippy | `EXIT:0`, **0 warnings** |
+| package, build 1 / build 2 | `EXIT:0` / `EXIT:0`, `BUILD_CMP=identical` |
+| package manifest | `PACKAGE_SIZE=223105`, `PACKAGE_SHA256=f6b72e485d7eb327bb771da1299f1c6454542d05533e3ee1f141a0e2340e6b49`, `CHECK_EXIT=0`, `FITS_EXIT=0` |
+| check / fits | `EXIT:0` / `EXIT:0` (`fits` now applies: no `[native.mixin]` row is left) |
+| e2e default | `PASS` + `EXIT:0` |
+| e2e inverted `SELFTEST` | `FAIL: SELFTEST: the conservation assertion did not trip (selftest, must fail)` + `EXIT:1` |
+| shots | `SHOT_GATE=PASS frames=3` |
+
+Deliverable: **`createaddition.hmod`, 223,105 B, SHA-256
+`f6b72e485d7eb327bb771da1299f1c6454542d05533e3ee1f141a0e2340e6b49`**, two builds byte-identical,
+`check`/`fits` exit 0, deployed by `gh-slice.sh mirror` (`package-deployed.txt`). The package is
+smaller than 0.2.17's 223,527 B because the two mixin helper sources are no longer packed. The
+ladder run id and the e2e legs are the same run: this was the slice's single hosted green.
+
+### In-game (the wire frame)
+
+From `e2e-human.log` (copied to `../createaddition/e2e-c666da0-default.log`; the inverted leg is
+`e2e-c666da0-selftest.log`):
+
+```
+== the wire renderer: a copper wire between two connectors ==
+  with the copper wire: 974 copper-dominant pixels, mean rgb(71, 33, 27)
+  without it: 0 copper-dominant pixels in the same box
+```
+
+The rig: two connectors four blocks apart at y=101 on a stone pad in the End, glowstone behind
+each one (the End has no sky light, and the wire's lightmap is read at the two connector blocks,
+so block light 14 is the jar's bright wire), and the camera four blocks south at eye height
+aimed above the wire. The assertion counts copper-hued pixels - red-dominant, green and blue
+under 0.6 of red, brightness capped so the hand's skin tone cannot count - in a box around the
+hanging wire only (the connectors are outside it at both ends). `/createaddition unlink` takes
+the wire out and the same box counts 0.
+
+Why it can fail: a renderer that draws nothing counts 0 in the wired frame, a wire that is never
+removed keeps the count, and the first hosted attempt of this harness (run 51404103455) counted
+468 pixels that were the connector and 0 of the wire, which is exactly the shape this assertion
+refuses. The inverted `SELFTEST` leg is the suite's counterfactual (`EXIT:1`).
+
+The frames were read-open and their verdicts are in
+`../createaddition/shots-51409936786/VERDICT.md`: `wire.png` shows the hanging copper wire and
+`wire-without.png` shows it gone. The third frame, `accumulator-tower.png`, is the pre-existing
+capture; the tower stands behind the chat panel and its dark blocks are not distinguishable, so
+no visual claim is made for it (its state is the parsed `tower 1x3 at 300,100: 0/6000000 FE`
+line).
+
+### Coverage (this slice's families)
+
+| family | status |
+|---|---|
+| the wire ribbon drawn by the mod pipeline | **tested** — unit `a_wire_draws_world_space_quads_in_its_wire_types_colour`; in game `974 copper-dominant pixels` against `0` after unlink |
+| the jar's lightmap interpolation on the wire (slice 15) | **tested** — unit `the_lightmap_factor_travels_per_corner_in_the_uv_channel`; carried per corner in `uv.y` and multiplied by the shader, which is the same per-vertex product the old vertex colours carried |
+| the festive wire's string of lights | **tested** — unit `a_festive_wire_carries_its_string_of_lights_and_the_others_do_not` |
+| the wire's catenary and cross-section | **tested** — unit `the_wire_quads_keep_the_jars_catenary`, `a_vertical_wire_is_drawn_without_a_division_by_zero` |
+| the accumulator gauge needle | **tested** by unit tests (`a_gauge_submits_world_space_quads_only_on_the_faces_that_look_at_the_camera`, `a_gauge_needle_points_the_opposite_way_when_full`); the tower frame is captured but not pixel-asserted |
+| the held-wire preview | **tested** by unit test (`a_pending_selection_submits_a_preview_wire_and_none_submits_nothing`); not captured in game this slice |
+| every earlier family (A–M) | **tested** by the same default leg, unchanged |
+
+### Deviations of this slice (declared)
+
+1. **The renderer is the mod render pipeline, not a game-internal mixin.** At `c666da0`
+   `horizon_mod_render::render::{world_drawn,render_needs}` are no longer `mod_api` functions a
+   package can name, so the stamped route is the only supported one; the port no longer patches
+   the game.
+2. **The per-corner brightness travels in `uv.y`** because a `PipelineQuad` carries one colour
+   for its four corners. The base colour is constant within a quad, so the shader's
+   `color * uv.y` is the same per-vertex product the old vertex colours carried: the lightmap is
+   **carried, not approximated** - no stated difference.
+3. **Behind-camera quads are no longer dropped by the port**; the engine clips them.
+4. The tower frame does not visually corroborate the tower (declared above); no visual claim.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: screenshots read-open 3 frame(s), sha256 4cca5c9637b1069dc81249d3feaa48c0889547556792a0b623ab341c2955f421, baccbcc8db74c649ac53cfdc564b524e25bc06460f2af00a6bce4e94cc203278, 936c979af8c6ba199c7c2d51583a842be06915f95c2197a98dd09e899e55b599, verdict recorded, PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+## Slice 20 — the needle's quad fixed, and the gauge and held-wire families folded into the default e2e leg (0.2.19)
+
+### The slice, and the gap lines it comes from
+
+From this file's `## Next slice` after slice 19:
+
+> *"fold the remaining renderer families into the default e2e leg at c666da0: the gauge needle and
+> the held-wire preview have unit proof on the new RenderPipeline but e2e-gauge.sh/e2e-held.sh are
+> not run by the hosted workflow"*
+
+**Choice.** The hosted workflow runs only `tools/e2e.sh`, so the two standalone renderer legs were
+folded into its default capture session (the same `--offscreen` game the wire frame comes from):
+one accumulator on its own pad seeded through `/createaddition energy` at empty, half and full and
+then removed, and a festive spool clicked twice in front of two connectors. Folding the gauge in
+found a real defect first (below), so this is a product change and the version is 0.2.19 (0.2.18
+was in the open `submit/createaddition-0.2.18` PR #3808, registry `main` still 0.2.17).
+
+**Tier fit.** `deep`: the client half of the accumulator and wire families (custom renderer
+geometry) and the harness that proves them. No block, item, entity or dimension added.
+
+### The defect the fold found: the needle quad was a wedge, not the jar's rectangle
+
+`push_gauge` built the needle's four corners as `[at-side, at+side, at+along+side, at-along+side]`.
+The engine fans a quad as `(0,1,2) + (0,2,3)` (`horizon-client-render` `world_primitives.rs`
+`reserve_indices`: `[0, 1, 2, 0, 2, 3]`), so a four-corner cycle is required: the fourth corner is
+`at+along-side` for the rectangle `dial.json` describes (3.25/16 long from the pivot, 1/16 wide).
+The old corner made the two triangles overlap into a wedge spanning twice the jar's length, whose
+visible shape flips above/below the pivot with the fill. That flip is what the old standalone
+gauge leg counted (`e2e-gauge-default.log`: upper/lower 88/48 at fill 0 and 7/160 at full, mean x
+639 in both). At this pin with a correct rectangle the same camera measures up/down 76/112 at fill
+0 and 72/108 at full (run 51433094696) - the old assertion had been satisfied by the wedge, not by
+the needle.
+
+### What it does
+
+- `push_gauge`'s fourth corner is `at + (along - side)`; the unit test
+  `a_gauges_needle_quad_is_the_jars_rectangle_from_the_pivot` pins a rectangle by its centroid
+  being the midpoint of the pivot and the tip (a fan of a properly cycled quad), and fails on the
+  old corner (centroid `pivot + side/2`).
+- `tools/e2e.sh`'s default leg now carries the gauge and the held-wire frames after the wire:
+  `frame_diff`/`settle_shot` (a shot of a frame that has stopped changing), `needle_pixels` (the
+  gauge's cyan split above/below the pivot row and left/right of its column) and `held_pixels`
+  (the preview's festive green in the connector-to-hand box the old `e2e-held.sh` probe measured).
+- The gauge is seeded at 0, 1,000,000 and 2,000,000 FE on a single formed accumulator (asserted
+  parsed through `/createaddition info`), then removed for the differential; the held spool's
+  pending selection is asserted parsed through `/createaddition signals` (`pending=0`, `1`, `0`).
+
+### Red → green (TDD), every hosted run
+
+| run | conclusion | what it proves |
+|---|---|---|
+| 51428773432 | failure | rustfmt wanted two chains wrapped; the tests never ran - formatting only, not test evidence |
+| **51431495884** | **failure** | **the TDD red**: fmt `EXIT:0`; `test result: FAILED. 119 passed; 1 failed` - `render::tests::a_gauges_needle_quad_is_the_jars_rectangle_from_the_pivot` - `EXIT:101`; e2e skipped by `needs: ladder` |
+| 51433094696 | failure | ladder green (120 passed, package x2 identical, check/fits 0); e2e red: `only 0 cyan needle pixels at fill 0` - the predicate `g > b` of the brief cannot match the jar's cyan (123,213,214, b = g + 1) |
+| 51438452743 | failure | ladder green; e2e red on `GFLEFT: unbound variable` (a typo for `GF_LEFT`) after the gauge measured 188/198/180 cyan pixels with the swing |
+| **51446614989** | **success** | the green: ladder, package, e2e and the inverted leg all as below |
+
+### The hosted green (run 51446614989, GitHub-hosted `ubuntu-24.04`)
+
+| step | result |
+|---|---|
+| fmt | `EXIT:0` |
+| unit tests | **120 passed, 0 failed** `EXIT:0` (119 + the rectangle test) |
+| clippy | `EXIT:0`, 0 warnings |
+| package, build 1 / build 2 | `EXIT:0` / `EXIT:0`, `BUILD_CMP=identical` |
+| package manifest | `PACKAGE_SIZE=223585`, `PACKAGE_SHA256=d42df61f6b3dc2bc8ba564be6c680d8429df131fe4de4ba4cb5d8b048d62cb22`, `CHECK_EXIT=0`, `FITS_EXIT=0` |
+| check / fits | `EXIT:0` / `EXIT:0` |
+| e2e default | `PASS` + `EXIT:0` |
+| e2e inverted `SELFTEST` | `FAIL: SELFTEST: the conservation assertion did not trip (selftest, must fail)` + `EXIT:1` |
+| shots | `SHOT_GATE=PASS frames=12` (screenshot gate: 12 PNG frame(s) captured in the default e2e leg) |
+
+Deliverable: **`createaddition.hmod`, 223,585 B, SHA-256
+`d42df61f6b3dc2bc8ba564be6c680d8429df131fe4de4ba4cb5d8b048d62cb22`**, two builds byte-identical,
+`check`/`fits` exit 0, deployed by `gh-slice.sh mirror` (`package-deployed.txt`).
+
+### In-game (from `e2e-human.log` of run 51446614989)
+
+```
+== the accumulator's gauge needle: it swings with the fill ==
+  empty: 188 cyan needle pixels rgb(123,213,214), up/down 76/112, left/right 188/0
+  half:  198 cyan needle pixels rgb(123,213,214), up/down 198/0, left/right 105/93
+  full:  180 cyan needle pixels rgb(123,213,214), up/down 72/108, left/right 0/180
+  absent: 0 cyan needle pixels (the same box with the accumulator removed)
+== the held-wire preview: a pending selection draws the wire to the hand ==
+  no selection: 0 green pixels; selection pending: 206 rgb(16,88,7); after the second click: 5
+```
+
+The gauge's swing is asserted on the axis each fill moves the needle along: the jar rotates the
+needle `-180 * fill` about the face normal, so at 0 it lies along +z (one side of the pivot column),
+at half along +y (above the pivot row) and at full along -z (the other side). The assertion is
+magnitude + sign flip + up-at-half, not a fixed screen direction. The held preview is asserted in
+the box the old leg measured: 206 green pixels with a pending selection, 0 before the first click
+and 5 after the second click cleared it (floor 100).
+
+Why these can fail: a renderer that draws nothing counts 0 in every frame (the count floors are
+25/100); a needle that never moved leaves both side counts alike (the flip product must be
+negative); a preview that is always drawn fails the no-selection and cleared frames; and the
+absent frame proves the cyan counted is the gauge's and not something else in the box.
+
+### Coverage (this slice's families)
+
+| family | status |
+|---|---|
+| the gauge needle's quad geometry | **tested** - unit `a_gauges_needle_quad_is_the_jars_rectangle_from_the_pivot`; in game the swing 188/0 → 198 up → 0/180 |
+| the gauge's fill fraction in game (0, half, full, block removed) | **tested** - parsed `/createaddition info` 0/1000000/2000000 of 2000000, and 0 cyan with the block gone |
+| the held-wire preview's pending selection | **tested** - parsed `/createaddition signals` pending=0/1/0; 0/206/5 green pixels |
+| a tower's gauge is one dial per block, the jar's is the controller's only | **not ported** - the jar returns unless `isController()`; the port publishes one gauge per queued accumulator block, so a formed tower draws a needle per block. Proposed as the next slice |
+| every earlier family (A-M) | **tested** by the same default leg, unchanged (its PASS line carried) |
+
+### Deviations of this slice (declared)
+
+1. **The in-game assertion is not the brief's literal above/below form.** The brief's contract
+   (`g > r + 30 and g > b`, above the pivot row at fill 0 and below at fill 1) was written from
+   the wedge's measurements: `g > b` excludes the jar's cyan itself, and a correct rectangle is
+   symmetric about the pivot row at 0 and at full. The assertion keeps the brief's colour family
+   (cyan, `g` and `b` both well above `r`) but measures the swing the jar actually makes: side
+   flip between 0 and full, and up at half.
+2. **The gauge and held frames come from the same default leg, but each phase relaunches nothing**:
+   they run in the one `--offscreen` capture session the wire frame already used, so the whole
+   fold is one game launch after the headless A-M suite.
+3. The standalone `e2e-gauge.sh`/`e2e-held.sh` remain in `tools/` as history; the hosted workflow
+   runs only `tools/e2e.sh`, which now carries their assertions.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: screenshots read-open 7 frame(s), sha256 1f473b94d9e2baea7f371af21281f01f86f231f67922adeee92b9579fd1dd2a3, 4c8638dec46a5b61ab7a8ed6aba0f7410f9a81dd17f3f99067570e944b0d7bfb, e94e9dd2407096ccce73f5e5d7857083a0b0753b755b17f55b65cce14f3d8177, c671a8208c8a89d1e1009dee1db2c496b9613679b7597223de087d9778b9dbb8, 368a8eee8085e22111c1ab9312fdf34bd3b95bda2eebd116377e1f298cf58938, 6fdd24ba0fe2fe2c4c2fde8ef2a1244a8b75909e396d8e8369422607e2aed813, 0be157f216e638e152562d33b77bd5a37a2cbe92ae97a5a6ba718de1a79b7182, verdict recorded, PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full runner_label=ubuntu-24.04); single backend: no other backend tried
+
+## Slice 21 — the tower's gauge is one dial at the controller, on `ee172b7` (0.2.20)
+
+### The slice, and the gap lines it comes from
+
+From the slice-20 coverage row and `## Next slice`:
+
+> *"a tower's gauge is one dial per block, the jar's is the controller's only - **not ported** -
+> the jar returns unless `isController()`; the port publishes one gauge per queued accumulator
+> block, so a formed tower draws a needle per block."*
+
+**Choice.** `network::publish_gauges` mapped every queued accumulator block to a `render::Gauge`;
+the jar's `ModularAccumulatorRenderer.renderDial` returns unless `isController()`, so a formed
+1x3 tower drew three dials stacked at three heights. This slice keeps one gauge per tower at its
+controller and adds the unit + in-game proof. It is a product change, so the version moved to
+**0.2.20** (registry `main` held 0.2.19, merged PR #3859; no open `submit/createaddition-*` PR at
+the bump; 0.2.20 is not published yet).
+
+**Re-cut to the campaign pin `ee172b7`.** Before compiling, `ports/tools/repin-port.sh
+createaddition --bump none --apply` re-cut `horizon-mod.toml` and `.horizon/sdk/` to
+Horizon `ee172b7b26ebc080a62d0914363e5e3c4de68c84`, mixins
+`4b21053b491513f3991272cca1898e39889de06c`, launcher `0.2.123`, game **26.4.1** (no double bump:
+the tree was already 0.2.20). Three `ee172b7` breaking deltas were adapted against the SDK source
+(not guessed): `ModEnergyBuffer` no longer carries `facing`; `BlockPart::neighbor_changed`'s level
+argument is now `&mut dyn LevelTicksHost` (the three shape impls updated); and
+`Registrar::block_capability_before_game`'s closure is now
+`Fn(&mut dyn ServerHost, BlockSide, BlockState, Option<BlockEntityRef>) -> Option<Box<T>>` (both
+closures in `src/lib.rs` rewritten to the 4-argument `at.level`/`at.pos` form).
+
+**Tier fit.** `deep`: the client/renderer half of the accumulator multiblock; no block, item,
+entity or dimension added.
+
+### What it does
+
+- `network::gauge_blocks(blocks, towers)` filters the built accumulators to the towers' controller
+  (`tower.controller == pos`, or `Tower::single(pos)` for a lone block) and `publish_gauges` maps
+  only those to `render::Gauge`; each gauge still answers the whole tower's fill through
+  `tower_amount` / `tower.capacity()`. A single block is its own controller; two disconnected
+  towers publish one gauge each; a block that is not an accumulator publishes none.
+- Two unit tests (red first): `a_tower_publishes_one_gauge_at_its_controller_not_one_per_block`
+  and `each_disconnected_tower_publishes_its_own_controller_and_singles_keep_theirs`.
+- `tools/e2e.sh`'s default offscreen leg gains the tower-gauge phase after the single-block gauge:
+  a 1x3 formed tower at x=370 seeded to 1,000,000 FE (`/createaddition info` parsed:
+  `1000000/6000000 FE, tower 1x3 at 370,101,0`), camera 4 blocks east looking at the controller,
+  frame `gauge-tower.png`; then the same site reduced to a single block at 333,333 FE
+  (333,333/2,000,000 = the same 1/6 fill) as the reference frame `gauge-tower-single.png`.
+  Assertion: `100 <= GT < 300` (one dial; a per-block publish draws about three, ≥ 500),
+  `GS >= 100`, and `|GT - GS| <= 60`; the counterfactual branch `SELFTEST=gauge-tower` expects
+  `GT >= 500` and fails with `EXIT:1` if the tower carries one dial.
+- `tools/e2e.sh` uses `ports/_shared/bin/horizon-ee172b7` and the 26.4.1 resources; `Cargo.toml`'s
+  game comment moved to 26.4.1.
+
+### Red → green (TDD), every hosted run on this slice
+
+Branch `test/github-actions-createaddition` of `AdLf0208/create_crafts_and_additions`.
+
+| run | pin | conclusion | what it proves |
+|---|---|---|---|
+| **51453592082** | c666da0 | **failure** | **the TDD red**: fmt `EXIT:0`; `test result: FAILED. 120 passed; 2 failed` - the two new tower-gauge unit tests (`[[0,64,0],[0,65,0],[0,66,0]]` vs one `[[0,64,0]]`; 5 vs 3 controllers); `EXIT:101`; e2e skipped by `needs: ladder` (a red ladder is not an e2e result) |
+| 51454728837 | c666da0 | failure | ladder green (122 passed, 0 failed; package 224,270 B `1cd17311…` x2 identical; check/fits `EXIT:0`); e2e red: `FAIL: the tower's one dial reads 276 pixels, the single-block reference 203: not the same dial` + `EXIT:1` — the first ±20 tolerance was tighter than offscreen shading variance |
+| 51472035116 | c666da0 | success | green at the old pin before the re-cut: tower 203 vs single reference 227 cyan pixels; package 224,270 B `1cd17311…`; e2e `PASS` + `EXIT:0`, inverted `SELFTEST=1` `EXIT:1` |
+| **51609104023** | **ee172b7** | **success** | **the delivered green at the campaign pin**: ladder `success` (fmt `EXIT:0`; unit **122 passed, 0 failed**; clippy **0 warnings**, `EXIT:0`; package ×2 **byte-identical**; `CHECK_EXIT=0`; `FITS_EXIT=0`), default e2e `PASS` + `EXIT:0`, inverted `SELFTEST=1` leg `FAIL: SELFTEST: the conservation assertion did not trip (selftest, must fail)` + `EXIT:1` |
+
+Delivered package (run 51609104023, mirrored and deployed by `gh-slice.sh mirror`,
+`package-deployed.txt` + hosted manifest agree):
+**`createaddition.hmod`, 224,640 B, SHA-256
+`bde3eb9fa1d6cf6032884de43012878469982b156163f2613c0e1e1291f32950`**,
+`BUILD1_SHA256 == BUILD2_SHA256 == PACKAGE_SHA256`, `BUILD_CMP=identical`,
+`SDK_PIN=ee172b7b26ebc080a62d0914363e5e3c4de68c84`, `CHECK_EXIT=0`, `FITS_EXIT=0`.
+
+Hosted evidence: `ports/_shared/evidence/github-actions-probes/createaddition/run-51609104023/`
+(`verdict.txt`, `e2e-human.log`, `e2e-selftest.log`, `unit.log`, `clippy.log`, `fmt.log`,
+`package-manifest.txt`, `package-check.log`, `package-fits.log`, `route-decision.txt`).
+`verdict.txt`: `JOBS ladder=success e2e=success`, `SHOT_GATE=PASS frames=14`, `EXIT:0`, `EXIT:1`.
+
+### In-game (from `e2e-human.log` of run 51609104023)
+
+```
+== the accumulator's gauge needle: it swings with the fill ==
+  empty: 188 cyan needle pixels rgb(123,213,214), up/down 76/112, left/right 188/0
+  half:  198 cyan needle pixels rgb(123,213,214), up/down 198/0, left/right 105/93
+  full:  180 cyan needle pixels rgb(123,213,214), up/down 72/108, left/right 0/180
+  absent: 0 cyan needle pixels
+== the tower's gauge: one dial for the controller, not one per block ==
+  tower 1x3 at 1,000,000/6,000,000: 203 cyan needle pixels rgb(123,213,214)
+  single reference at 333,333/2,000,000: 203 cyan needle pixels rgb(123,213,214)
+```
+
+`PASS: ... and the accumulator's gauge needle swung with its fill (empty 188 pixels 188/0 split,
+half 198 up 198/down 0, full 180 0/180, absent 0), and a formed 1x3 tower at 1,000,000 FE drew ONE
+gauge dial at its controller (203 cyan pixels against the single-block reference 203), not one per
+block, and the held festive spool's pending selection drew the wire to the hand (206 green pixels)
+and the second click cleared it (0, none before the click: 0)` + `EXIT:0`.
+
+Inverted leg (`e2e-selftest.log`): `FAIL: SELFTEST: the conservation assertion did not trip
+(selftest, must fail)` + `EXIT:1` (the workflow's inverted leg runs `SELFTEST=1`; the targeted
+`SELFTEST=gauge-tower` branch is wired in `tools/e2e.sh` and was not separately dispatched; the
+tower assertion's own fail-capability is shown by run 51454728837's e2e `FAIL` + `EXIT:1` and the
+two red unit tests in run 51453592082).
+
+### Visual evidence
+
+All 14 PNGs of run 51609104023 were read-open against the parsed assertions; verdict recorded in
+`ports/_shared/evidence/createaddition/shots-51609104023/VERDICT.md` (alongside
+`shots-manifest.txt`), PNGs deleted locally (0 PNGs remain under `ports/_shared/evidence/createaddition/`).
+Key frames: `gauge-tower.png` shows the 1x3 tower with **exactly one** cyan needle on the lowest
+(controller) block's east face, the two upper blocks plain; `gauge-tower-single.png` shows one
+needle at the same angle; `gauge-0/1000000/2000000/absent.png` show the needle left/up/right/none;
+`held-negative/selected/cleared.png` show no green / a green ribbon to the hand / cleared;
+`wire.png` vs `wire-without.png` show the wire and its removal; `accumulator-tower.png` shows the
+chat readout only (the tower is behind the chat panel, so no visual claim is made for it).
+
+### Coverage (this slice's families)
+
+| family | status |
+|---|---|
+| a formed tower's gauge is one dial, at the controller only | **tested** — unit `a_tower_publishes_one_gauge_at_its_controller_not_one_per_block`; in game tower 203 cyan pixels vs single reference 203 (floor 100, ceiling 300; per-block would be ≥ 500) |
+| disconnected towers / single blocks keep one gauge each | **tested** — unit `each_disconnected_tower_publishes_its_own_controller_and_singles_keep_theirs`; single-block reference frame `gauge-tower-single.png` 203 |
+| the gauge needle's swing (0, half, full, removed) | **tested** by the same default leg, unchanged (188 → 198 up → 180, absent 0) |
+| the held-wire preview (pending selection, cleared) | **tested** by the same default leg, unchanged (0/206/0 green) |
+| the wire renderer and every earlier family A–M | **tested** by the same default leg, unchanged (its PASS line carried in run 51609104023) |
+| Create-dependent recipes, rotation half, remote-client sync, goggles/wrench/`PhysicsBlock`/display-link | unchanged: `blocked(no-mod-to-mod-api)` / `blocked(parent-surface)` as recorded in slices 12–20 |
+
+### Deviations and defects of this slice (declared)
+
+1. **Port-side fix, not an upstream defect.** The Java jar already returns unless
+   `isController()` (`ModularAccumulatorRenderer.renderDial`); the port had diverged by publishing
+   one gauge per queued accumulator block. The port now matches the jar; no upstream report is
+   warranted.
+2. **The tower assertion's single-reference tolerance is ±60.** Offscreen shading between runs
+   measured the same 1/6 dial at 203–276 pixels across frames (runs 51454728837, 51472035116,
+   51609104023); the ceiling `< 300` plus the single-reference comparison (±60) separates one dial
+   (180–276) from three (≥ 500).
+3. **The targeted `SELFTEST=gauge-tower` leg was not separately dispatched.** The hosted inverted
+   leg ran `SELFTEST=1` (conservation family, `EXIT:1`); the tower assertion is proven fail-capable
+   by the red unit tests (51453592082) and the red e2e (51454728837).
+4. **No build artefacts were left behind.** Local PNGs were deleted after the verdict record; the
+   hosted run used the workflow's own caches; no local build, cargo or game artefact exists.
+
+Skills: superpowers/using-superpowers, writing-plans, test-driven-development, systematic-debugging, verification-before-completion; BeautifulRust/rust-best-practices
+
+Visual: screenshots read-open 14 frame(s), sha256 48151947774e7b6d444201f4d4e96c5e60e24e9de2fc978ebc27f04f76492b68, 4675dd974f5f14b0b4341ca8c317fda07839a09b2abc04182fc01fa55c4ecb17, e9e62eb9fa62a9eb53c4a8e5bc377ca3cbee93e02be2feae21e97b0cc9bea5b3, 44cd33c69e30f3421843bde27c37999c5cc10be7893fa06bacd9635190c54949, 3c928143ee82c4bd49ca2fe5877954846e5a6ad491f88f742d2ad8a6888c4ba9, d54a8d17420c8a36af8c228eb41eaf31f6de68a7a924d54a569bf0c4815802ce, cc737d78ef500e56e22924cd017095cbffe386169e77bcabd5cee95b638cbbdd, a758d28ecfc0524eb6d9eea282dceb953de1622414c308c2a63dfff992bbb70b, 300c21f6613d11191c5d254ed5b81b957a74c7901e285c3be2e5a823120538d5, e8a84acbbc9c425a466288aefe26c3d2c02a1490b7ec348a6d32141d65d195b0, 23dfe9f6851b238b1867fd26500add4aeddb6d84078a50913e2ecdd9af76ed30, a758d28ecfc0524eb6d9eea282dceb953de1622414c308c2a63dfff992bbb70b, f446af02c689713246d94d0b012d040add8e2e4fd117962d0a9bb2229aef1aac, edab10c5a38a6507e8cb7153b64e678294a3ba46fc08b189b4f541d2cbe849f2, verdict recorded, PNGs deleted
+
+CI: backend=github (ROUTE_DECISION backend=github kind=full run=51609104023 runner_label=ubuntu-24.04); single backend: no other backend tried
+
+## Next slice
+
+**Re-gate the blocked mod-to-mod rows at `ee172b7` — specifically the new
+`block_entity_collect_components` / capability surface — and port the Create goggles/display readout
+if it is now expressible.** Gap line: slice 10's coverage row "Create's goggles readout, the mode
+wrench, and the display-link `PercentOrProgressBarDisplaySource` | **not ported** — Create is a
+separate native mod with no mod-to-mod API" (re-gated as `blocked(no-mod-to-mod-api)` through slice
+20); `ee172b7` added `block_entity_collect_components` and four capability hooks, so this is the
+first pin delta that could open a mod-to-mod surface. Tier fit: `deep`/`integration` client-server
+readout on the accumulator, no new block or item. The slice first greps the `ee172b7` api-source
+for the symbol and the accumulator capability; if the surface is absent it stops as an evidence-only
+`blocked(no-mod-to-mod-api)` re-gate with the transcript. Exact in-game assertion if expressible:
+place an accumulator on a pad, seed it through `/createaddition energy` to 1,000,000 FE, read its
+fill through the second block's new readout and assert the parsed value equals `/createaddition
+info`'s `1000000/6000000` at the same tick; empty the accumulator with `/createaddition energy ... 0`
+and assert the second readout changes to 0 (differential), with `SELFTEST=1` ending `EXIT:1`.

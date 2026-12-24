@@ -21,9 +21,11 @@ mod network;
 use std::sync::{Arc, Mutex};
 
 use mod_api::{
-  self, ChunkUnloadEvent, Flow, Hooks, HostSide, LevelTickPostEvent, LevelUnloadEvent,
-  PlayerLoggedOutEvent, RegisterCommandsEvent, Registrar, RegistrationContext, RunModCommandEvent,
-  ServerHost,
+  self, ChunkUnloadEvent, ClientHost, ClientResourcesReloadedEvent, ClientSetupEvent, Flow, Hooks,
+  HostSide, Identifier, LevelTickPostEvent, LevelUnloadEvent, PipelineBlend, PlayerLoggedOutEvent,
+  RegisterCommandsEvent, RegisterRenderPipelinesEvent, Registrar, RegistrationContext,
+  RenderPipeline, RenderPipelineRef, RunModCommandEvent, ServerHost, SubmitCustomGeometryEvent,
+  WorldDepth,
 };
 
 use crate::network::{
@@ -39,6 +41,10 @@ struct Mod {
   signals: Arc<Mutex<Signals>>,
   pending: Arc<Mutex<Pending>>,
   supports: Arc<Mutex<Supports>>,
+  /// The wire pipeline's handle, resolved at client startup and again after every resource
+  /// reload. Absent means this load could not build it, and the draw is skipped rather than
+  /// using a handle the reload made stale.
+  wire_pipeline: Mutex<Option<RenderPipelineRef>>,
 }
 
 #[mod_api::horizon_mod]
@@ -109,16 +115,63 @@ impl Hooks for Mod {
     // buffer: a formed tower's pooled charge and its `blocks * 2,000,000` capacity are what a
     // neighbour sees, as upstream's controller answers for every part of the multiblock
     // (`handlerForCapability`). The connectors keep the declared buffer.
-    registrar.block_capability_before_game(&mod_api::ENERGY, &accumulator, |_, at, _, entity| {
-      entity.map(|_| network::accumulator_energy(at.level, at.pos))
-    });
+    registrar.block_capability_before_game(
+      &mod_api::ENERGY,
+      &accumulator,
+      |_host, at, _state, entity| {
+        entity
+          .is_some()
+          .then(|| network::accumulator_energy(at.level, at.pos))
+      },
+    );
 
     // The creative generator is an unlimited source: its capability answers infinity, gives
     // whatever is asked and takes nothing (`CreativeEnergyStorage`), registered ahead of any
     // declaration because there is no amount to keep.
-    registrar.block_capability_before_game(&mod_api::ENERGY, &creative, |_, _, _, entity| {
-      entity.map(|_| network::creative_supply())
-    });
+    registrar.block_capability_before_game(
+      &mod_api::ENERGY,
+      &creative,
+      |_host, _at, _state, entity| entity.is_some().then(network::creative_supply),
+    );
+  }
+
+  /// The one pipeline the wire family draws with: world-space quads, alpha-blended, depth
+  /// tested against the world, and shaded by `assets/createaddition/shaders/pipeline/wire.wgsl`.
+  fn register_render_pipelines(
+    &self,
+    _context: &RegistrationContext,
+    event: &mut RegisterRenderPipelinesEvent<'_>,
+  ) {
+    event.pipelines.push(RenderPipeline::new(
+      wire_pipeline_id(),
+      wire_pipeline_id(),
+      PipelineBlend::Translucent,
+      WorldDepth::Tested,
+    ));
+  }
+
+  /// Resolve the wire pipeline once the client's resources are loaded.
+  fn client_setup(&self, host: &mut dyn ClientHost, _event: &mut ClientSetupEvent) {
+    self.resolve_wire_pipeline(host);
+  }
+
+  /// Every resource reload builds the pipelines again: a handle from before it is `Stale`.
+  fn client_resources_reloaded(
+    &self,
+    host: &mut dyn ClientHost,
+    _event: &mut ClientResourcesReloadedEvent,
+  ) {
+    self.resolve_wire_pipeline(host);
+  }
+
+  /// Draw the wire family after the level: the laid wires, the held spool's preview and the
+  /// accumulator's gauge needles, as world-space quads of the one pipeline.
+  fn submit_custom_geometry(
+    &self,
+    _host: &dyn ClientHost,
+    event: &mut SubmitCustomGeometryEvent<'_>,
+  ) {
+    self.draw_wires(event.view.camera, event.draw);
   }
 
   /// After the level's tick: one pass over the blocks whose tick ran, so a network of many
@@ -227,5 +280,44 @@ impl Hooks for Mod {
       _ => return Flow::Continue,
     }
     Flow::Cancel
+  }
+}
+
+/// The wire pipeline's id, and the name of its fragment shader
+/// (`assets/createaddition/shaders/pipeline/wire.wgsl`).
+fn wire_pipeline_id() -> Identifier {
+  Identifier::parse("createaddition:wire").expect("the wire pipeline id is a valid identifier")
+}
+
+impl Mod {
+  /// Keep the wire pipeline's current handle: the one this resource load built, or none.
+  fn resolve_wire_pipeline(&self, host: &dyn ClientHost) {
+    let assets = host.render_assets();
+    let resolved = assets.render_pipeline(&wire_pipeline_id()).ok();
+    let mut slot = self
+      .wire_pipeline
+      .lock()
+      .expect("the wire pipeline handle lock is held for one resolve");
+    *slot = resolved;
+  }
+
+  /// Submit the wire family's quads, if this frame has a pipeline to draw them with.
+  fn draw_wires(&self, camera: [f64; 3], draw: &mut dyn mod_api::WorldDrawContext) {
+    let handle = *self
+      .wire_pipeline
+      .lock()
+      .expect("the wire pipeline handle lock is held for one frame");
+    let Some(pipeline) = handle else {
+      return;
+    };
+    let mut quads = render::wire_quads(&render::wires());
+    quads.extend(render::held_quads(&render::held()));
+    quads.extend(render::gauge_quads(&render::gauges(), camera));
+    if quads.is_empty() {
+      return;
+    }
+    // A refused batch draws nothing. A package has no logger to name the refusal with, and the
+    // draw is cosmetic: the next frame asks again.
+    let _ = draw.pipeline_quads(pipeline, &quads);
   }
 }

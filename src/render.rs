@@ -3,10 +3,11 @@
 //! Upstream draws every wire in `WireNodeRenderer` (`FINDINGS.md`, read from the jar's source):
 //! a ribbon hung between the two nodes it links, sagging on the jar's own catenary, in the
 //! `WireType`'s RGB, and — for the festive wire — a string of small lights every third point.
-//! This module is that description as pure arithmetic: no `mod_api`, no `wgpu`, no world. The
-//! helper the package patches into the renderer (`src/mixins/world_drawn.rs`) asks [`frame`] for
-//! clip-space vertices and uploads them; [`publish`] is what the level's tick pass fills, so the
-//! renderer draws the links the server actually holds.
+//! This module is that description as arithmetic: no `wgpu`, no world. [`wire_quads`] (and
+//! [`held_quads`], [`gauge_quads`]) turn it into the world-space quads of the mod render
+//! pipeline, which `Hooks::submit_custom_geometry` hands to `WorldDrawContext::pipeline_quads`;
+//! [`publish`] is what the level's tick pass fills, so the renderer draws the links the server
+//! actually holds.
 //!
 //! The rules here are the jar's constants, not invented ones:
 //!
@@ -20,6 +21,8 @@
 //!   (`WireNodeRenderer.colors`, `index % 3 == 0`).
 
 use std::sync::Mutex;
+
+use mod_api::PipelineQuad;
 
 /// A wire kind, as the four `WireType`s the jar can draw. The RGB is the jar's own
 /// `getRed`/`getGreen`/`getBlue` (see `notes.md` § *The wire types*), so a festive wire is the
@@ -85,15 +88,6 @@ impl Light {
     block: [15, 15],
     sky: [15, 15],
   };
-}
-
-/// One vertex the helper uploads: a clip-space position and an RGBA colour.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vertex {
-  /// Clip space, as the sampled frame's own matrix gives it.
-  pub clip: [f32; 4],
-  /// Linear RGBA, 0 to 1.
-  pub rgba: [f32; 4],
 }
 
 /// The number of straight pieces a wire is drawn in (`WireNodeRenderer`'s `j < 24`).
@@ -179,9 +173,10 @@ pub fn centre(pos: [i32; 3]) -> [f64; 3] {
 // mixin — with a colour taken from the jar's gauge texture so a screenshot can count it instead
 // of measuring a grey panel's brightness.
 
-/// The needle's colour: the jar's `gauge.png` cyan (123, 213, 214), as a solid so a frame can
-/// count the needle rather than the grey dial it replaces.
-pub const GAUGE_RGBA: [f32; 4] = [123.0 / 255.0, 213.0 / 255.0, 214.0 / 255.0, 1.0];
+/// The needle's colour: the jar's `gauge.png` cyan (123, 213, 214), packed as the pipeline's
+/// `0xAARRGGBB` vanilla-space colour so a frame can count the needle rather than the grey dial
+/// it replaces.
+pub const GAUGE_ARGB: u32 = 0xFF7B_D5D6;
 /// Half the needle's width: `dial.json`'s y 5.5..6.5 is 1/16 of a block tall.
 pub const NEEDLE_HALF: f64 = 0.5 / 16.0;
 /// The needle's length: `dial.json`'s z 8..11.25 from the pivot at z 8.
@@ -254,9 +249,9 @@ pub fn gauges() -> Vec<Gauge> {
 // Upstream's `WireNodeRenderer.render` draws a second wire when a loaded spool is held: from the
 // selected connector's node to the player, in the spool's wire colour (`clientRenderHeldWire`).
 // `WorldDrawn` carries the camera but no player, so the server level pass publishes the selection
-// into this cache the way it publishes laid wires and gauges. `held_frame` reuses `push_wire`, so
-// the preview gets the jar's catenary and the 0.2.14 lightmap for free, and the existing wire
-// vertex buffer and draw call need no second `[[native.mixin]]` row.
+// into this cache the way it publishes laid wires and gauges. `held_quads` reuses `push_wire`, so
+// the preview gets the jar's catenary and the lightmap for free, and the existing wire pipeline
+// and draw call need no second pipeline.
 
 /// A wire being laid: from the player's feet anchor to the selected connector's node.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -310,27 +305,6 @@ pub fn held() -> Vec<HeldWire> {
     .clone()
 }
 
-/// The vertices of the held spool's preview: the same `push_wire` as a laid wire, so the catenary,
-/// the 0.7 alternating shade and the 0.2.14 lightmap are the jar's, and the festive wire keeps its
-/// string of lights. The caller appends these to the laid wires' own vertex buffer and draw call.
-pub fn held_frame(held: &[HeldWire], camera: [f64; 3], view_proj: &[f32; 16]) -> Vec<Vertex> {
-  let mut vertices = Vec::new();
-  for preview in held {
-    push_wire(
-      &mut vertices,
-      &Wire {
-        from: preview.from,
-        to: preview.to,
-        kind: preview.kind,
-        light: preview.light,
-      },
-      camera,
-      view_proj,
-    );
-  }
-  vertices
-}
-
 /// The world position of a gauge needle's pivot on its east face (the jar's base direction,
 /// rotated to the other three horizontal faces by the renderer).
 pub fn needle_pivot(pos: [i32; 3]) -> [f64; 3] {
@@ -370,70 +344,6 @@ fn rotate_x(point: [f64; 3], degrees: f64) -> [f64; 3] {
     point[1] * cos - point[2] * sin,
     point[1] * sin + point[2] * cos,
   ]
-}
-
-/// The needle quads one frame draws: four horizontal faces per gauge, rotated from the jar's
-/// pivot by `-180 * fill`. `camera` and `view_proj` are the frame's, as for [`frame`].
-pub fn gauge_frame(gauges: &[Gauge], camera: [f64; 3], view_proj: &[f32; 16]) -> Vec<Vertex> {
-  let mut vertices = Vec::with_capacity(gauges.len() * 4 * 6);
-  for gauge in gauges {
-    let middle = centre(gauge.pos);
-    let angle = needle_angle_deg(gauge.fill) as f64;
-    let pivot = needle_pivot(gauge.pos);
-    let tip = needle_tip(gauge.pos, gauge.fill);
-    let across = rotate_y(rotate_x([0.0, NEEDLE_HALF, 0.0], angle), 0.0);
-    for face in [0.0, 90.0, 180.0, 270.0] {
-      // The jar draws a gauge on all four horizontal faces and the block hides the two on the far
-      // side. This pass has no block model to occlude them, so skip a face whose normal points
-      // away from the camera: drawing both a near and a far needle would cancel the fill's flip.
-      let toward = [
-        camera[0] - middle[0],
-        camera[1] - middle[1],
-        camera[2] - middle[2],
-      ];
-      let normal = rotate_y([1.0, 0.0, 0.0], face);
-      if toward[0] * normal[0] + toward[1] * normal[1] + toward[2] * normal[2] <= 1e-9 {
-        continue;
-      }
-      let at = add_f64(middle, rotate_y(sub_f64(pivot, middle), face));
-      let along = rotate_y(sub_f64(tip, pivot), face);
-      let side = rotate_y(across, face);
-      let corners = [
-        sub_f64(at, side),
-        add_f64(at, side),
-        add_f64(add_f64(at, along), side),
-        add_f64(sub_f64(at, along), side),
-      ];
-      let clips = corners.map(|corner| {
-        clip(
-          [
-            (corner[0] - camera[0]) as f32,
-            (corner[1] - camera[1]) as f32,
-            (corner[2] - camera[2]) as f32,
-          ],
-          view_proj,
-        )
-      });
-      // A needle behind the camera is dropped whole, as a wire's quad is.
-      if clips.iter().any(|c| c[3] <= 0.001) {
-        continue;
-      }
-      for (index, colour) in [
-        (0, GAUGE_RGBA),
-        (1, GAUGE_RGBA),
-        (2, GAUGE_RGBA),
-        (0, GAUGE_RGBA),
-        (2, GAUGE_RGBA),
-        (3, GAUGE_RGBA),
-      ] {
-        vertices.push(Vertex {
-          clip: clips[index],
-          rgba: colour,
-        });
-      }
-    }
-  }
-  vertices
 }
 
 fn add_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -506,23 +416,8 @@ fn along(delta: [f32; 3], part: f32, distance: f32) -> [f32; 3] {
   ]
 }
 
-/// The vertices one frame draws: every wire of `wires` as a tube of four sides, plus a festive
-/// wire's lights. `camera` is the frame camera's world position (the matrix is
-/// camera-relative) and `view_proj` the frame's matrix as `Mat4::to_cols_array` gives it.
-pub fn frame(wires: &[Wire], camera: [f64; 3], view_proj: &[f32; 16]) -> Vec<Vertex> {
-  let mut vertices = Vec::new();
-  for wire in wires {
-    push_wire(&mut vertices, wire, camera, view_proj);
-  }
-  vertices
-}
-
-fn push_wire(out: &mut Vec<Vertex>, wire: &Wire, camera: [f64; 3], m: &[f32; 16]) {
-  let start = [
-    (wire.from[0] - camera[0]) as f32,
-    (wire.from[1] - camera[1]) as f32,
-    (wire.from[2] - camera[2]) as f32,
-  ];
+/// The quads one wire draws: its tube of four sides, plus a festive wire's string of lights.
+fn push_wire(out: &mut Vec<PipelineQuad>, wire: &Wire) {
   let delta = [
     (wire.to[0] - wire.from[0]) as f32,
     (wire.to[1] - wire.from[1]) as f32,
@@ -544,34 +439,42 @@ fn push_wire(out: &mut Vec<Vertex>, wire: &Wire, camera: [f64; 3], m: &[f32; 16]
   };
   let up = [0.0, HALF, 0.0];
   let outline = [side, up, neg(side), neg(up)];
-  let base = colour(wire.kind.rgb());
-  let mut previous: Option<([f32; 3], [f32; 4])> = None;
+  let base = argb(wire.kind.rgb());
+  // The per-corner brightness: the jar's alternating 0.7 shade times its lightmap factor.
+  // `PipelineQuad` carries one colour for all four corners, so the factor travels in `uv.y`
+  // and the shader multiplies it in; the quad's colour is the wire type's RGB alone.
+  let mut previous: Option<([f64; 3], f32)> = None;
   for step in 0..=SEGMENTS {
     let part = step as f32 / SEGMENTS as f32;
-    let point = add(start, along(delta, part, distance));
+    let offset = along(delta, part, distance);
+    let point = [
+      wire.from[0] + f64::from(offset[0]),
+      wire.from[1] + f64::from(offset[1]),
+      wire.from[2] + f64::from(offset[2]),
+    ];
     let shade = if step % 2 == 0 { 0.7 } else { 1.0 };
     // The jar's `wirePart` reads the interpolated lightmap coordinate at every piece and gives it
-    // to `wireVert`/`setLight`. Here the same per-piece light scales the vertex colour: a wire in
-    // the dark keeps the jar's hue but loses brightness.
+    // to `wireVert`/`setLight`. Here the same per-piece light scales the corner: a wire in the
+    // dark keeps the jar's hue but loses brightness.
     let lit = segment_light(wire.light, part);
-    let rgba = [
-      base[0] * shade * lit,
-      base[1] * shade * lit,
-      base[2] * shade * lit,
-      1.0,
-    ];
-    if let Some((last, last_rgba)) = previous {
+    let factor = shade * lit;
+    if let Some((last, last_factor)) = previous {
       for index in 0..4 {
-        let a = add(last, outline[index]);
-        let b = add(last, outline[(index + 1) % 4]);
-        let c = add(point, outline[(index + 1) % 4]);
-        let d = add(point, outline[index]);
-        push_quad(out, m, [a, b, c, d], last_rgba, rgba);
+        let a = add_f64(last, f64_corner(outline[index]));
+        let b = add_f64(last, f64_corner(outline[(index + 1) % 4]));
+        let c = add_f64(point, f64_corner(outline[(index + 1) % 4]));
+        let d = add_f64(point, f64_corner(outline[index]));
+        push_quad(
+          out,
+          [a, b, c, d],
+          [last_factor, last_factor, factor, factor],
+          base,
+        );
       }
     }
-    previous = Some((point, rgba));
+    previous = Some((point, factor));
     if wire.kind.festive() {
-      push_light(out, m, start, delta, distance, step, lit);
+      push_light(out, wire.from, delta, distance, step, lit);
     }
   }
 }
@@ -579,88 +482,57 @@ fn push_wire(out: &mut Vec<Vertex>, wire: &Wire, camera: [f64; 3], m: &[f32; 16]
 /// A festive wire's light at `step`, every third point as `WireNodeRenderer.wirePart` draws them
 /// (`index % 3 == 0`, the last point excepted), in the jar's red/green/blue cycle.
 fn push_light(
-  out: &mut Vec<Vertex>,
-  m: &[f32; 16],
-  start: [f32; 3],
+  out: &mut Vec<PipelineQuad>,
+  start: [f64; 3],
   delta: [f32; 3],
   distance: f32,
   step: usize,
   lit: f32,
 ) {
-  const COLOURS: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+  const COLOURS: [[u8; 3]; 3] = [[255, 0, 0], [0, 255, 0], [0, 0, 255]];
   if step == 0 || step == SEGMENTS || !step.is_multiple_of(3) {
     return;
   }
   let main = delta[0] + delta[1] + delta[2] > 0.0;
   let cycle = (step / 3) % 3;
-  let colour = COLOURS[if main { 2 - cycle } else { cycle }];
+  let rgb = COLOURS[if main { 2 - cycle } else { cycle }];
   // The jar's festive `lights()` path is handed the same endpoint light values (`javap` 1059–1061),
-  // so a light string dims with the wire it hangs on.
-  let rgba = [colour[0] * lit, colour[1] * lit, colour[2] * lit, 1.0];
+  // so a light string dims with the wire it hangs on; the factor is the corner channel again.
   let part = step as f32 / SEGMENTS as f32;
-  let mut point = add(start, along(delta, part, distance));
-  point[1] += LIGHT_Y_OFFSET;
+  let offset = along(delta, part, distance);
+  let point = [
+    start[0] + f64::from(offset[0]),
+    start[1] + f64::from(offset[1]) + f64::from(LIGHT_Y_OFFSET),
+    start[2] + f64::from(offset[2]),
+  ];
   // Two crossed quads: a dot that shows from either side of the wire, as a small partial does.
   let planes = [
     ([LIGHT, 0.0, 0.0], [0.0, LIGHT, 0.0]),
     ([0.0, 0.0, LIGHT], [0.0, LIGHT, 0.0]),
   ];
   for (first, second) in planes {
+    let first = f64_corner(first);
+    let second = f64_corner(second);
     let corners = [
-      add(point, add(first, second)),
-      add(point, sub(first, second)),
-      add(point, neg(add(first, second))),
-      add(point, sub(second, first)),
+      add_f64(point, add_f64(first, second)),
+      add_f64(point, sub_f64(first, second)),
+      add_f64(point, neg_f64(add_f64(first, second))),
+      add_f64(point, sub_f64(second, first)),
     ];
-    push_quad(out, m, corners, rgba, rgba);
+    push_quad(out, corners, [lit; 4], argb(rgb));
   }
 }
 
-fn push_quad(
-  out: &mut Vec<Vertex>,
-  m: &[f32; 16],
-  corners: [[f32; 3]; 4],
-  a: [f32; 4],
-  b: [f32; 4],
-) {
-  let clips = [
-    clip(corners[0], m),
-    clip(corners[1], m),
-    clip(corners[2], m),
-    clip(corners[3], m),
+/// Submit one quad: `corners` in world space, one brightness factor per corner (interpolated
+/// into `uv.y` by the shader), and the quad's `0xAARRGGBB` colour.
+fn push_quad(out: &mut Vec<PipelineQuad>, corners: [[f64; 3]; 4], factors: [f32; 4], color: u32) {
+  let uv = [
+    [0.0, factors[0]],
+    [0.0, factors[1]],
+    [0.0, factors[2]],
+    [0.0, factors[3]],
   ];
-  // Behind the camera: a quad is dropped whole rather than clipped, as the wire's own span is
-  // never split (the camera stands beside the rig, not inside it).
-  if clips.iter().any(|c| c[3] <= 0.001) {
-    return;
-  }
-  for (index, colour) in [(0, a), (1, a), (2, b), (0, a), (2, b), (3, b)] {
-    out.push(Vertex {
-      clip: clips[index],
-      rgba: colour,
-    });
-  }
-}
-
-fn clip(point: [f32; 3], m: &[f32; 16]) -> [f32; 4] {
-  // `Mat4` is column-major: column `j` holds the coefficients of input `j`.
-  let mut out = [0.0f32; 4];
-  for (row, slot) in out.iter_mut().enumerate() {
-    *slot = m[row] * point[0] + m[4 + row] * point[1] + m[8 + row] * point[2] + m[12 + row];
-  }
-  out
-}
-
-/// The bytes the helper uploads for `vertices`: 32 bytes each, little-endian, position then
-/// colour — the layout the helper's vertex buffer declares.
-pub fn vertex_bytes(vertices: &[Vertex]) -> Vec<u8> {
-  let mut bytes = Vec::with_capacity(vertices.len() * 32);
-  for vertex in vertices {
-    for value in vertex.clip.into_iter().chain(vertex.rgba) {
-      bytes.extend_from_slice(&value.to_le_bytes());
-    }
-  }
-  bytes
+  out.push(PipelineQuad::new(corners, uv, color));
 }
 
 /// A light level's denominator scalar: the jar's `getBrightness` uses `f = level / 15`.
@@ -711,50 +583,113 @@ pub fn segment_light(light: Light, part: f32) -> f32 {
   lightmap_factor(light_pack(block, sky))
 }
 
-fn colour(rgb: [u8; 3]) -> [f32; 3] {
+fn f64_corner(corner: [f32; 3]) -> [f64; 3] {
   [
-    f32::from(rgb[0]) / 255.0,
-    f32::from(rgb[1]) / 255.0,
-    f32::from(rgb[2]) / 255.0,
+    f64::from(corner[0]),
+    f64::from(corner[1]),
+    f64::from(corner[2]),
   ]
-}
-
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-  [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 fn neg(a: [f32; 3]) -> [f32; 3] {
   [-a[0], -a[1], -a[2]]
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-  [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+fn neg_f64(a: [f64; 3]) -> [f64; 3] {
+  [-a[0], -a[1], -a[2]]
+}
+
+// --- the pipeline submission -------------------------------------------------
+//
+// The mod render pipeline (`Hooks::register_render_pipelines`) draws these quads:
+// `WorldDrawContext::pipeline_quads` takes world-space corners, one colour per quad and one
+// texture coordinate per corner, and its shader interpolates the corners. The wire's per-corner
+// brightness (the jar's alternating 0.7 shade times its lightmap factor) therefore travels in
+// `uv.y`, and the quad's colour is the wire type's own RGB: the shader returns
+// `color.rgb * uv.y`, which is exactly the per-vertex product the old vertex colours carried.
+
+/// The packed `0xAARRGGBB` colour of an opaque RGB, in vanilla's space (the engine converts it
+/// to linear light for the shader and back for the frame).
+pub fn argb(rgb: [u8; 3]) -> u32 {
+  0xFF00_0000 | (u32::from(rgb[0]) << 16) | (u32::from(rgb[1]) << 8) | u32::from(rgb[2])
+}
+
+/// The quads the laid wires draw this frame, in world space.
+pub fn wire_quads(wires: &[Wire]) -> Vec<PipelineQuad> {
+  let mut quads = Vec::new();
+  for wire in wires {
+    push_wire(&mut quads, wire);
+  }
+  quads
+}
+
+/// The quads the held spool's preview draws this frame, in world space: the same `push_wire` as
+/// a laid wire, so the catenary, the 0.7 alternating shade and the lightmap are the jar's, and
+/// the festive wire keeps its string of lights.
+pub fn held_quads(held: &[HeldWire]) -> Vec<PipelineQuad> {
+  let mut quads = Vec::new();
+  for preview in held {
+    push_wire(
+      &mut quads,
+      &Wire {
+        from: preview.from,
+        to: preview.to,
+        kind: preview.kind,
+        light: preview.light,
+      },
+    );
+  }
+  quads
+}
+
+/// The quads the accumulator gauges draw this frame, in world space. `camera` picks the faces
+/// that look at it.
+pub fn gauge_quads(gauges: &[Gauge], camera: [f64; 3]) -> Vec<PipelineQuad> {
+  let mut quads = Vec::new();
+  for gauge in gauges {
+    push_gauge(&mut quads, gauge, camera);
+  }
+  quads
+}
+
+/// One gauge's needle: a quad on each horizontal face that looks at `camera`, rotated from the
+/// jar's pivot by `-180 * fill`.
+fn push_gauge(out: &mut Vec<PipelineQuad>, gauge: &Gauge, camera: [f64; 3]) {
+  let middle = centre(gauge.pos);
+  let angle = needle_angle_deg(gauge.fill) as f64;
+  let pivot = needle_pivot(gauge.pos);
+  let tip = needle_tip(gauge.pos, gauge.fill);
+  let across = rotate_y(rotate_x([0.0, NEEDLE_HALF, 0.0], angle), 0.0);
+  for face in [0.0, 90.0, 180.0, 270.0] {
+    // The jar draws a gauge on all four horizontal faces and the block hides the two on the far
+    // side. This pass has no block model to occlude them, so skip a face whose normal points
+    // away from the camera: drawing both a near and a far needle would cancel the fill's flip.
+    let toward = [
+      camera[0] - middle[0],
+      camera[1] - middle[1],
+      camera[2] - middle[2],
+    ];
+    let normal = rotate_y([1.0, 0.0, 0.0], face);
+    if toward[0] * normal[0] + toward[1] * normal[1] + toward[2] * normal[2] <= 1e-9 {
+      continue;
+    }
+    let at = add_f64(middle, rotate_y(sub_f64(pivot, middle), face));
+    let along = rotate_y(sub_f64(tip, pivot), face);
+    let side = rotate_y(across, face);
+    let corners = [
+      sub_f64(at, side),
+      add_f64(at, side),
+      add_f64(add_f64(at, along), side),
+      add_f64(at, sub_f64(along, side)),
+    ];
+    // The needle is drawn at full brightness: the lightmap is the wire's channel, not its.
+    push_quad(out, corners, [1.0; 4], GAUGE_ARGB);
+  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  /// A camera looking down `-z` from the origin (OpenGL's convention): `w` is `-z`, so a point
-  /// at the origin has `w = 0` and everything in front of the camera has `w > 0`.
-  fn looking_forward() -> [f32; 16] {
-    [
-      1.0, 0.0, 0.0, 0.0, //
-      0.0, 1.0, 0.0, 0.0, //
-      0.0, 0.0, 1.0, -1.0, //
-      0.0, 0.0, 0.0, 0.0,
-    ]
-  }
-
-  /// A straight projection: clip coordinates are the camera-relative ones, with `w = 1`.
-  fn straight() -> [f32; 16] {
-    [
-      1.0, 0.0, 0.0, 0.0, //
-      0.0, 1.0, 0.0, 0.0, //
-      0.0, 0.0, 1.0, 0.0, //
-      0.0, 0.0, 0.0, 1.0,
-    ]
-  }
 
   fn wire(from: [f64; 3], to: [f64; 3], kind: WireKind) -> Wire {
     Wire {
@@ -766,119 +701,37 @@ mod tests {
   }
 
   #[test]
-  fn every_wire_kind_draws_in_its_own_wire_type_colour() {
-    // `WireType.java`: COPPER(…, 78, 37, 30), GOLD(…, 98, 83, 29),
-    // ELECTRUM(…, 88, 66, 37), FESTIVE(…, 26, 94, 12).
-    assert_eq!(WireKind::Copper.rgb(), [78, 37, 30]);
-    assert_eq!(WireKind::Gold.rgb(), [98, 83, 29]);
-    assert_eq!(WireKind::Electrum.rgb(), [88, 66, 37]);
-    assert_eq!(WireKind::Festive.rgb(), [26, 94, 12]);
-    let vertices = frame(
-      &[wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Copper)],
-      [0.0; 3],
-      &straight(),
-    );
-    let base = colour([78, 37, 30]);
-    let lit = lightmap_factor(light_pack(15, 15));
-    for vertex in &vertices {
-      // The wire keeps the jar's hue; the only variation is the 0.7 alternating shade and the
-      // (uniform) lightmap factor a fully lit wire carries.
-      let shade = vertex.rgba[0] / (base[0] * lit);
-      assert!(
-        (shade - 1.0).abs() < 1e-5 || (shade - 0.7).abs() < 1e-5,
-        "a copper wire is drawn in copper's colour, shaded only by the jar's 0.7: {vertex:?}"
-      );
-      assert!((vertex.rgba[1] / (base[1] * lit) - shade).abs() < 1e-5);
-      assert!((vertex.rgba[2] / (base[2] * lit) - shade).abs() < 1e-5);
-      assert_eq!(vertex.rgba[3], 1.0);
-    }
-  }
-
-  #[test]
-  fn a_wire_hangs_below_the_straight_line_by_the_jars_catenary() {
-    // A horizontal four-block wire: the midpoint's midline is the jar's `hang(0.5, 4)` =
-    // sin(-PI/2) * (0.5 * 4 / 16) = -0.0625, below the straight line (y = 0).
-    let vertices = frame(
-      &[wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Gold)],
-      [0.0; 3],
-      &straight(),
-    );
-    let lowest = vertices
-      .iter()
-      .map(|v| v.clip[1])
-      .fold(f32::INFINITY, f32::min);
-    // The lowest vertex of the mid ring is the midline minus the cross-section's half.
-    let midline = lowest + HALF;
-    let jar = hang(0.5, 4.0);
-    assert!(
-      (midline - jar).abs() < 0.01,
-      "the wire's midline sags to {midline}, the jar's catenary to {jar}"
-    );
-    assert!(
-      midline < -0.05,
-      "a four-block wire sags by about 0.06, not {midline}"
-    );
-  }
-
-  #[test]
-  fn a_wire_starts_and_ends_at_the_points_it_links() {
-    let from = [1.0, 2.0, 3.0];
-    let to = [5.0, 2.0, 3.0];
-    let vertices = frame(&[wire(from, to, WireKind::Copper)], [0.0; 3], &straight());
-    let first = vertices.first().expect("a wire draws");
-    let last = vertices.last().expect("a wire draws");
-    // The first ring is the `from` point plus a cross-section offset, the last the `to` point.
-    assert!((first.clip[0] - (from[0] as f32)).abs() < 0.02);
-    assert!((first.clip[2] - (from[2] as f32)).abs() < 0.02);
-    assert!((last.clip[0] - (to[0] as f32)).abs() < 0.02);
-  }
-
-  #[test]
   fn a_vertical_wire_is_drawn_without_a_division_by_zero() {
     // `WireNodeRenderer.wireRender` divides by `fastInvSqrt(x*x + z*z)`; a wire straight up has
     // none, and the jar branches on `|x| + |z| < |y|`. Every coordinate must stay finite.
-    let vertices = frame(
-      &[wire([0.0, 0.0, 0.0], [0.0, 4.0, 0.0], WireKind::Electrum)],
-      [0.0; 3],
-      &straight(),
-    );
-    assert!(!vertices.is_empty(), "a vertical wire draws");
-    for vertex in &vertices {
-      assert!(vertex.clip.iter().all(|c| c.is_finite()), "{vertex:?}");
+    let quads = wire_quads(&[wire([0.0, 0.0, 0.0], [0.0, 4.0, 0.0], WireKind::Electrum)]);
+    assert!(!quads.is_empty(), "a vertical wire draws");
+    for corner in corners(&quads) {
+      assert!(corner.iter().all(|c| c.is_finite()), "{corner:?}");
     }
   }
 
   #[test]
   fn a_festive_wire_carries_its_string_of_lights_and_the_others_do_not() {
-    let festive = frame(
-      &[wire([0.0, 0.0, 0.0], [12.0, 0.0, 0.0], WireKind::Festive)],
-      [0.0; 3],
-      &straight(),
-    );
-    let copper = frame(
-      &[wire([0.0, 0.0, 0.0], [12.0, 0.0, 0.0], WireKind::Copper)],
-      [0.0; 3],
-      &straight(),
-    );
+    let festive = wire_quads(&[wire([0.0, 0.0, 0.0], [12.0, 0.0, 0.0], WireKind::Festive)]);
+    let copper = wire_quads(&[wire([0.0, 0.0, 0.0], [12.0, 0.0, 0.0], WireKind::Copper)]);
     assert!(
-      festive.len() > copper.len() + 60,
-      "a festive wire draws its lights ({} vertices against copper's {})",
+      festive.len() > copper.len() + 10,
+      "a festive wire draws its lights ({} quads against copper's {})",
       festive.len(),
       copper.len()
     );
     // The lights are the jar's red, green and blue, at the fully lit wire's brightness.
     let lit = lightmap_factor(light_pack(15, 15));
-    for wanted in [
-      [lit, 0.0, 0.0, 1.0],
-      [0.0, lit, 0.0, 1.0],
-      [0.0, 0.0, lit, 1.0],
-    ] {
+    for wanted in [argb([255, 0, 0]), argb([0, 255, 0]), argb([0, 0, 255])] {
       assert!(
-        festive.iter().any(|v| v.rgba == wanted),
-        "the string of lights has a {wanted:?} one"
+        festive
+          .iter()
+          .any(|q| q.color == wanted && q.uv.iter().all(|uv| uv[1] == lit)),
+        "the string of lights has a {wanted:#X} one"
       );
       assert!(
-        !copper.iter().any(|v| v.rgba == wanted),
+        !copper.iter().any(|q| q.color == wanted),
         "a copper wire carries no lights"
       );
     }
@@ -981,40 +834,6 @@ mod tests {
   }
 
   #[test]
-  fn the_uploaded_bytes_are_the_layout_the_pipeline_declares() {
-    let vertices = vec![Vertex {
-      clip: [1.0, 2.0, 3.0, 4.0],
-      rgba: [0.5, 0.25, 0.125, 1.0],
-    }];
-    let bytes = vertex_bytes(&vertices);
-    assert_eq!(bytes.len(), 32, "32 bytes a vertex: two vec4s");
-    assert_eq!(&bytes[0..4], &1.0f32.to_le_bytes());
-    assert_eq!(&bytes[12..16], &4.0f32.to_le_bytes());
-    assert_eq!(&bytes[16..20], &0.5f32.to_le_bytes());
-    assert_eq!(&bytes[28..32], &1.0f32.to_le_bytes());
-  }
-
-  #[test]
-  fn a_wire_behind_the_camera_is_not_drawn() {
-    let in_front = frame(
-      &[wire([0.0, 0.0, -12.0], [4.0, 0.0, -12.0], WireKind::Copper)],
-      [0.0; 3],
-      &looking_forward(),
-    );
-    assert!(!in_front.is_empty(), "a wire in front of the camera draws");
-    let behind = frame(
-      &[wire([0.0, 0.0, 12.0], [4.0, 0.0, 12.0], WireKind::Copper)],
-      [0.0; 3],
-      &looking_forward(),
-    );
-    assert!(
-      behind.is_empty(),
-      "a quad behind the camera is dropped whole: {}",
-      behind.len()
-    );
-  }
-
-  #[test]
   fn the_needle_angle_is_the_jars_minus_one_eighty_times_the_fill() {
     // `ModularAccumulatorRenderer.renderDial`: `rotateXDegrees(-180.0F * gauge.getValue(partial))`.
     assert!((needle_angle_deg(0.0) - 0.0).abs() < 1e-5);
@@ -1065,62 +884,42 @@ mod tests {
       "full points along -z: {full:?} from {pivot:?}"
     );
     assert!(empty[2] - full[2] > 2.0 * NEEDLE_LENGTH - 1e-9);
-    // And the frame really draws the cyan needle on all four faces, not a grey panel.
-    let frame = gauge_frame(
-      &[
-        Gauge {
-          pos: [0, 0, 0],
-          fill: 0.0,
-        },
-        Gauge {
-          pos: [0, 0, 0],
-          fill: 1.0,
-        },
-      ],
-      [4.5, 1.5, 0.5],
-      &straight(),
-    );
-    assert_eq!(
-      frame.len(),
-      12,
-      "two needles, one face toward this camera, six vertices a quad"
-    );
-    for vertex in &frame {
-      assert_eq!(
-        vertex.rgba, GAUGE_RGBA,
-        "the needle is the gauge's cyan, not a grey panel"
-      );
-    }
   }
 
   #[test]
-  fn a_gauge_draws_only_the_faces_that_look_at_the_camera() {
-    let middle = centre([4, 64, 9]);
-    let camera = [middle[0] + 4.0, middle[1] + 1.0, middle[2] + 1.0];
-    let vertices = gauge_frame(
-      &[Gauge {
-        pos: [4, 64, 9],
-        fill: 0.25,
-      }],
-      camera,
-      &straight(),
-    );
+  fn a_gauges_needle_quad_is_the_jars_rectangle_from_the_pivot() {
+    // The needle is dial.json's box: 3.25/16 long from the pivot and 1/16 wide. The engine fans a
+    // quad as (0,1,2) + (0,2,3), so its four corners must be one cycle around that rectangle, and
+    // the centroid of a rectangle is the midpoint of the pivot-to-tip segment. A fourth corner
+    // taken on the wrong side of the pivot makes the two triangles overlap into a wedge twice as
+    // long whose centroid is pivot + side/2 instead.
+    let pos = [4, 64, 9];
+    let middle = centre(pos);
+    // Straight east of the block: only the east face looks at this camera, so the quad's pivot
+    // and tip are the unrotated ones.
+    let camera = [middle[0] + 4.0, middle[1], middle[2]];
+    let quads = gauge_quads(&[Gauge { pos, fill: 0.0 }], camera);
     assert_eq!(
-      vertices.len(),
-      2 * 6,
-      "the east and south faces look at this camera; the far two are hidden by the block: {}",
-      vertices.len()
+      quads.len(),
+      1,
+      "only the east face looks at a camera due east"
     );
-  }
-
-  /// The mean brightness of a draw's vertices — what a screenshot would measure on the wire's
-  /// own coloured pixels, before the frame's tone mapping.
-  fn mean_luma(vertices: &[Vertex]) -> f32 {
-    vertices
+    let pivot = needle_pivot(pos);
+    let tip = needle_tip(pos, 0.0);
+    let along = sub_f64(tip, pivot);
+    let centroid = quads[0]
+      .corners
       .iter()
-      .map(|v| (v.rgba[0] + v.rgba[1] + v.rgba[2]) / 3.0)
-      .sum::<f32>()
-      / vertices.len() as f32
+      .fold([0.0; 3], |sum, corner| add_f64(sum, *corner))
+      .map(|value| value / 4.0);
+    let expected = add_f64(pivot, [along[0] / 2.0, along[1] / 2.0, along[2] / 2.0]);
+    for axis in 0..3 {
+      assert!(
+        (centroid[axis] - expected[axis]).abs() < 1e-9,
+        "the needle quad's centroid is {centroid:?}, not the midpoint of pivot {pivot:?} and \
+         tip {tip:?}"
+      );
+    }
   }
 
   #[test]
@@ -1150,37 +949,6 @@ mod tests {
     assert!(
       (0..15).all(|l| light_brightness(l) < light_brightness(l + 1)),
       "the curve is monotonic in the light level"
-    );
-  }
-
-  #[test]
-  fn a_wire_in_the_dark_is_dimmer_than_one_in_daylight() {
-    // The gap line: "a wire in a dark room is as bright as one in daylight". A carried lightmap
-    // must make the dark frame measurably dimmer while keeping the wire's own colour.
-    let lit = frame(
-      &[wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Festive)],
-      [0.0; 3],
-      &straight(),
-    );
-    let mut dark_wire = wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Festive);
-    dark_wire.light = Light {
-      block: [0, 0],
-      sky: [0, 0],
-    };
-    let dark = frame(&[dark_wire], [0.0; 3], &straight());
-    let lit_mean = mean_luma(&lit);
-    let dark_mean = mean_luma(&dark);
-    assert!(
-      dark_mean < lit_mean * 0.5,
-      "a wire in the dark must be much dimmer: dark mean {dark_mean}, lit mean {lit_mean}"
-    );
-    assert!(
-      (0.001..=0.5).contains(&dark_mean),
-      "a lightless wire keeps the lightmap's faint grey floor, not zero and not full: {dark_mean}"
-    );
-    assert!(
-      lit_mean > 0.1,
-      "a fully lit wire keeps the jar's own colour brightness: {lit_mean}"
     );
   }
 
@@ -1215,8 +983,8 @@ mod tests {
   }
 
   /// The held-spool preview: a selection must draw a wire to the player's hand, and no selection
-  /// must draw nothing. These were written against the stubbed `held_frame` (which returned no
-  /// vertices) and watched fail before the geometry was implemented.
+  /// must draw nothing. These were written against the stubbed `held_quads` (which returned no
+  /// quads) and watched fail before the geometry was implemented.
   fn held_rig() -> HeldWire {
     HeldWire {
       from: [10.0, 1.5, 3.0],
@@ -1229,38 +997,150 @@ mod tests {
     }
   }
 
-  #[test]
-  fn a_pending_selection_draws_a_wire_to_the_hand() {
-    let vertices = held_frame(&[held_rig()], [10.0, 1.5, 4.0], &straight());
-    assert!(
-      !vertices.is_empty(),
-      "a held spool's selection must draw a preview wire to the player"
-    );
+  // --- the pipeline submission (the wire family's whole draw) ------------------
+
+  /// Every corner of `quads`, for the geometry assertions.
+  fn corners(quads: &[mod_api::PipelineQuad]) -> Vec<[f64; 3]> {
+    quads.iter().flat_map(|quad| quad.corners).collect()
   }
 
   #[test]
-  fn no_pending_selection_draws_no_preview() {
+  fn a_wire_draws_world_space_quads_in_its_wire_types_colour() {
+    let from = [10.0, 64.5, -3.0];
+    let to = [14.0, 64.5, -3.0];
+    let quads = wire_quads(&[wire(from, to, WireKind::Copper)]);
     assert!(
-      held_frame(&[], [10.0, 1.5, 4.0], &straight()).is_empty(),
-      "with no selection there is no held wire to draw"
+      !quads.is_empty(),
+      "a laid wire must submit at least one pipeline quad"
     );
+    for quad in &quads {
+      assert_eq!(
+        quad.color,
+        argb(WireKind::Copper.rgb()),
+        "the quad colour is the copper wire's own ARGB"
+      );
+      for corner in quad.corners {
+        assert!(
+          (from[0] - HALF as f64 - 1e-6..=to[0] + HALF as f64 + 1e-6).contains(&corner[0]),
+          "corners are world space along the wire's span: {corner:?}"
+        );
+        assert!(
+          (from[1] - 1.0..=from[1] + 1.0).contains(&corner[1]),
+          "a horizontal wire stays within its sag of the endpoints: {corner:?}"
+        );
+        assert!(
+          (from[2] - HALF as f64 - 1e-6..=from[2] + HALF as f64 + 1e-6).contains(&corner[2]),
+          "the cross-section is half a wire wide: {corner:?}"
+        );
+      }
+    }
   }
 
   #[test]
-  fn the_preview_keeps_the_wires_own_green_colour() {
-    let vertices = held_frame(&[held_rig()], [10.0, 1.5, 4.0], &straight());
-    // The tube is the wire's own festive green; the string of lights on every third point is
-    // deliberately red/green/blue, so the tube must be the majority, not every vertex.
-    let green = vertices
+  fn the_wire_quads_keep_the_jars_catenary() {
+    // A horizontal four-block wire: the midpoint's midline is the jar's `hang(0.5, 4)` =
+    // sin(-PI/2) * (0.5 * 4 / 16) = -0.0625, below the straight line (y = 0).
+    let quads = wire_quads(&[wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Gold)]);
+    let lowest = corners(&quads)
       .iter()
-      .filter(|vertex| {
-        vertex.rgba[1] > vertex.rgba[0] + 0.15 && vertex.rgba[1] > vertex.rgba[2] + 0.15
-      })
-      .count();
+      .map(|corner| corner[1])
+      .fold(f64::INFINITY, f64::min);
+    // The lowest corner of the mid ring is the midline minus the cross-section's half.
+    let midline = lowest + f64::from(HALF);
+    let jar = f64::from(hang(0.5, 4.0));
     assert!(
-      !vertices.is_empty() && green * 2 > vertices.len(),
-      "the preview must keep the festive wire's own green hue, not draw a grey panel: {green} green of {} vertices",
-      vertices.len()
+      (midline - jar).abs() < 0.01,
+      "the wire's midline sags to {midline}, the jar's catenary to {jar}"
+    );
+    assert!(midline < -0.05, "a four-block wire sags by about 0.06");
+  }
+
+  #[test]
+  fn the_lightmap_factor_travels_per_corner_in_the_uv_channel() {
+    let lit = wire_quads(&[wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Copper)]);
+    let mut dark_wire = wire([0.0, 0.0, 0.0], [4.0, 0.0, 0.0], WireKind::Copper);
+    dark_wire.light = Light {
+      block: [0, 0],
+      sky: [0, 0],
+    };
+    let dark = wire_quads(&[dark_wire]);
+    let mean_uv = |quads: &[mod_api::PipelineQuad]| -> f32 {
+      let values: Vec<f32> = quads
+        .iter()
+        .flat_map(|quad| quad.uv)
+        .map(|uv| uv[1])
+        .collect();
+      values.iter().sum::<f32>() / values.len() as f32
+    };
+    let lit_mean = mean_uv(&lit);
+    let dark_mean = mean_uv(&dark);
+    assert!(
+      (0.001..=0.5).contains(&dark_mean),
+      "a lightless wire keeps the lightmap's faint grey floor: {dark_mean}"
+    );
+    assert!(
+      dark_mean < lit_mean * 0.5,
+      "a wire in the dark must be much dimmer: dark {dark_mean}, lit {lit_mean}"
+    );
+    assert!(
+      lit
+        .iter()
+        .flat_map(|quad| quad.uv)
+        .all(|uv| (0.0..=1.0).contains(&uv[1])),
+      "every corner's factor is a normalised brightness"
+    );
+  }
+
+  #[test]
+  fn a_gauge_submits_world_space_quads_only_on_the_faces_that_look_at_the_camera() {
+    let middle = centre([4, 64, 9]);
+    let camera = [middle[0] + 4.0, middle[1] + 1.0, middle[2] + 1.0];
+    let quads = gauge_quads(
+      &[Gauge {
+        pos: [4, 64, 9],
+        fill: 0.25,
+      }],
+      camera,
+    );
+    assert_eq!(
+      quads.len(),
+      2,
+      "the east and south faces look at this camera; the far two are hidden by the block: {}",
+      quads.len()
+    );
+    for quad in &quads {
+      assert_eq!(quad.color, GAUGE_ARGB, "the needle is the gauge's cyan");
+      assert!(
+        quad.uv.iter().all(|uv| uv[1] == 1.0),
+        "the needle is drawn at full brightness; the lightmap is the wire's channel"
+      );
+      for corner in quad.corners {
+        assert!(
+          (middle[0] - 2.0..=middle[0] + 2.0).contains(&corner[0])
+            && (middle[1] - 2.0..=middle[1] + 2.0).contains(&corner[1])
+            && (middle[2] - 2.0..=middle[2] + 2.0).contains(&corner[2]),
+          "the needle is on its own block, not camera-relative: {corner:?}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn a_pending_selection_submits_a_preview_wire_and_none_submits_nothing() {
+    let quads = held_quads(&[held_rig()]);
+    assert!(
+      !quads.is_empty(),
+      "a held spool's selection must submit a preview wire"
+    );
+    assert!(
+      quads
+        .iter()
+        .any(|quad| quad.color == argb(WireKind::Festive.rgb())),
+      "the preview keeps the festive wire's own colour"
+    );
+    assert!(
+      held_quads(&[]).is_empty(),
+      "with no selection there is no held wire to draw"
     );
   }
 }

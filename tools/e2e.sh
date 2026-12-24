@@ -60,7 +60,9 @@
 #     the empty spool coils a festive wire back onto a festive spool.
 #
 # SELFTEST=1 flips B's conservation assertion (it must FAIL), proving the
-# scenario can fail. RELAY_SELFTEST=1 flips I's unpowered gate assertion instead, so
+# scenario can fail. SELFTEST=gauge-tower flips the tower's one-dial assertion instead
+# (the tower must read about three dials), so that assertion's own counterfactual is a
+# run of its own. RELAY_SELFTEST=1 flips I's unpowered gate assertion instead, so
 # the relay leg's own counterfactual is a run of its own. LAMP_SELFTEST=1 flips J's
 # unlinked-lamp assertion (the lamp must not draw a single FE), so the lamp's
 # differential is a run of its own too. COMPARATOR_SELFTEST=1 flips K's emptied-tower
@@ -81,12 +83,17 @@ CONTROL=${CONTROL_GAME:+1}
 CONTROL=${CONTROL:-0}
 SELFTEST=${SELFTEST:-0}
 
-CLONE=${CLONE:-$(cd "$(dirname "$0")/../../.." && pwd)}
-PORT=$CLONE/ports/createaddition
-PIN_BIN=$CLONE/ports/_shared/bin/horizon-1d63e0a5
+# The port root is this script's parent directory: locally ports/<mod> inside the
+# campaign tree, on a hosted run the repository root itself. CLONE (the campaign
+# root) only supplies the shared binaries' default paths; a hosted run passes
+# GAME/CTL from the workflow env, so it never needs them.
+PORT=${PORT:-$(cd "$(dirname "$0")/.." && pwd)}
+if [ -z "${CLONE:-}" ] && [ -d "$PORT/../.." ]; then CLONE=$(cd "$PORT/../.." && pwd); fi
+CLONE=${CLONE:-$PORT}
+PIN_BIN=$CLONE/ports/_shared/bin/horizon-ee172b7
 CTL=${CTL:-$PIN_BIN/horizon-ctl}
 GAME=${GAME:-}
-RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.3}}
+RES=${RES:-${HORIZON_RES:-/home/adlf/Desktop/horizon/.local/horizon-client/26.4.1}}
 # `/tmp` is a 7.5 GB tmpfs; the launcher hands e2e runs a scratch root on /home via E2E_TMP.
 TMP=${E2E_TMP:-/tmp/opencode}
 mkdir -p "$TMP"
@@ -144,6 +151,13 @@ say() { ctl chat "/$1" >/dev/null; }
 # oldest of the window (printing the tail once hid the answer that mattered).
 recent_chat() { chat | head -20; }
 fail() { echo "FAIL: $*" >&2; recent_chat >&2 || true; ctl logs --lines 40 >&2 || true; exit 1; }
+# An inverted assertion fails on purpose. The hosted workflow accepts the leg only when the log
+# carries its marker: "(selftest, must fail)" for SELFTEST=1, "(selftest: must fail)" for a family
+# name. Every deliberate failure goes through this, so the marker is never forgotten.
+selftest_fail() {
+  if [ "$SELFTEST" = 1 ]; then fail "$* (selftest, must fail)"; fi
+  fail "$* (selftest: must fail)"
+}
 on_error() { echo "FAIL: line $1: '$2' exited $?" >&2; ctl logs --lines 40 >&2 || true; }
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 
@@ -165,7 +179,12 @@ launch() { # launch BINARY [WORLD] [extra args]
     local game=$1 world=$2; shift 2
     rm -f "$SOCK"
     cd "$SCRATCH"
-    local args=(--game "$game" --world "$world" --seed 20261105 --creative --headless
+    # The scenario runs headless (no renderer, the proven shape); the short capture leg at the
+    # end sets LAUNCH_RENDER=1 to draw one frame under `--offscreen` (screenshots need a
+    # renderer, owner ruling 2026-12-19), not to run the timing-sensitive phases.
+    local mode=--headless
+    [ "${LAUNCH_RENDER:-0}" = 1 ] && mode=--offscreen
+    local args=(--game "$game" --world "$world" --seed 20261105 --creative "$mode"
                 --wait --resources "$RES")
     "$CTL" --socket "$SOCK" launch "${args[@]}" "$@" >/dev/null
     ctl wait-ready 120
@@ -658,7 +677,7 @@ ELAPSED=$((NOW - BEFORE_NOW))
 if [ "$SELFTEST" = 1 ]; then
     # The deliberately wrong expectation: the total MUST have changed. FE is
     # conserved, so this leg fails — which is the proof the scenario can fail.
-    [ "$TOTAL" != "$BEFORE_TOTAL" ] || fail "SELFTEST: the conservation assertion did not trip"
+    [ "$TOTAL" != "$BEFORE_TOTAL" ] || selftest_fail "SELFTEST: the conservation assertion did not trip"
 fi
 [ "$TOTAL" = "$BEFORE_TOTAL" ] \
     || fail "FE was not conserved across the wire: $BEFORE_TOTAL -> $TOTAL (source $BEFORE_SOURCE->$SOURCE, sink $BEFORE_SINK->$SINK)"
@@ -866,7 +885,7 @@ echo "  separate stack seeded 5000000 holds $SINGLE_FE/2000000, the block two ab
 if [ "$SELFTEST" = 1 ]; then
     # The deliberately wrong expectation: a tower of three MUST not report four million. It
     # does not, so this leg fails — which is the proof the tower assertions can fail.
-    [ "$capacity" = 4000000 ] || fail "SELFTEST: the tower assertion did not trip (capacity $capacity)"
+    [ "$capacity" = 4000000 ] || selftest_fail "SELFTEST: the tower assertion did not trip (capacity $capacity)"
 fi
 
 echo "== G6: a doctored saved tower is refused before capacity arithmetic =="
@@ -1016,7 +1035,7 @@ echo "  unpowered: source $R_SOURCE, sink $UNPOWERED_SINK->$R_SINK, pools $R_POO
 if [ "$SELFTEST" = 1 ] || [ "${RELAY_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: an unpowered relay MUST NOT carry a single FE.
     # It does not, so this leg fails — the counterfactual for the gate assertion below.
-    [ "$R_SINK" != "$UNPOWERED_SINK" ] || fail "RELAY_SELFTEST: the unpowered relay moved the sink"
+    [ "$R_SINK" != "$UNPOWERED_SINK" ] || selftest_fail "RELAY_SELFTEST: the unpowered relay moved the sink"
 fi
 [ "$R_SINK" = "$UNPOWERED_SINK" ] \
     || fail "the unpowered relay let $((R_SINK - UNPOWERED_SINK)) FE into the sink over $TICKS ticks"
@@ -1165,7 +1184,7 @@ echo "  unlinked: the lamp went dark and the source stayed at $LAMP_S4 FE" >&2
 if [ "${LAMP_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: an unlinked lamp MUST have drawn the source. It did
     # not, so this leg fails — the counterfactual for the assertion above.
-    [ "$LAMP_S3" != "$LAMP_S4" ] || fail "LAMP_SELFTEST: the unlinked lamp drew nothing, so the assertion is alive"
+    [ "$LAMP_S3" != "$LAMP_S4" ] || selftest_fail "LAMP_SELFTEST: the unlinked lamp drew nothing, so the assertion is alive"
 fi
 
 echo "== K: the accumulator answers a comparator with the jar's fraction =="
@@ -1242,7 +1261,7 @@ if [ "${COMPARATOR_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: emptying the tower must have left the wire where it was.
     # It did not, so this leg fails — the counterfactual for the assertion above.
     [ "$CMP_EMPTY" = "$CMP_FULL" ] \
-        || fail "COMPARATOR_SELFTEST: emptying the tower moved the wire from power=$CMP_FULL to power=$CMP_EMPTY, so the assertion is alive"
+        || selftest_fail "COMPARATOR_SELFTEST: emptying the tower moved the wire from power=$CMP_FULL to power=$CMP_EMPTY, so the assertion is alive"
 fi
 
 echo "== L: the creative generator gives without limit; a wire carries 1,000 FE a tick =="
@@ -1302,7 +1321,7 @@ if [ "${CREATIVE_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: the generator MUST have moved nothing. It did, so this
     # leg fails — the counterfactual for the assertion above.
     [ "$L_GAIN" = 0 ] \
-        || fail "CREATIVE_SELFTEST: the creative generator supplied $L_GAIN FE, so the assertion is alive"
+        || selftest_fail "CREATIVE_SELFTEST: the creative generator supplied $L_GAIN FE, so the assertion is alive"
 fi
 echo "  the connector pulls from the generator and the sink gained $L_GAIN FE over $L_ELAPSED game ticks (exactly ${RATE}/tick; $((RATE * TICKS)) FE in the $TICKS-tick window)" >&2
 
@@ -1447,7 +1466,7 @@ esac
 if [ "${FESTIVE_SELFTEST:-0}" = 1 ]; then
     # The deliberately wrong expectation: the wire MUST have been accepted. It was refused, so this
     # leg fails — the counterfactual for the assertion above.
-    fail "FESTIVE_SELFTEST: festive was refused between two large connectors ($LAST_REPLY), so the refusal assertion is alive"
+    selftest_fail "FESTIVE_SELFTEST: festive was refused between two large connectors ($LAST_REPLY), so the refusal assertion is alive"
 fi
 info "$M_BIG_A" "$M_Y" 0
 [ "$links" = 0 ] || fail "the refused festive wire was recorded anyway"
@@ -1481,4 +1500,421 @@ info "$M_C1" "$M_Y" 0
 [ "$links" = 0 ] || fail "the festive wire is still saved after the empty spool took it"
 echo "  the empty spool removed the festive wire and gave back one festive spool ($M_SPOOLS_BEFORE -> $M_SPOOLS_AFTER)" >&2
 
-echo "PASS: FE crossed the wire at 1,000/t and was conserved, an unlinked connector moved nothing, the 16-block limit held, copper was refused between two large connectors, an accumulator fed the block above it, a three-high tower formed one 6,000,000 FE pool, a broken tower re-formed at 4,000,000, separated accumulators stayed singles, a doctored saved tower was refused as its block's own single, every block drops itself, the redstone relay passed energy only while powered, the small light connector lit from its network's one FE a tick and went dark when unlinked, a comparator on the formed tower carried the jar's fraction (0, 8, 15) on its own output wire while the same rig on stone read 0, and the creative generator supplied a wire at exactly 1,000 FE a tick (20,000 FE in the window) while stone in its place moved nothing and a generator beside an accumulator filled it at 5,000 a tick, and the festive spool laid a wire both ends save as 'festive' which carried exactly 1,000 FE a tick while two large connectors refused it and the empty spool gave a festive spool back"
+# The pixels of a frame that are the copper wire's colour, in the wire's screen box. The wire is
+# rgb(78, 37, 30), shaded 0.7 to 1.0 by the jar's alternating points and scaled by the lightmap:
+# its green and blue stay near a third of its red, while the glowstone-lit stone floor is a warm
+# grey (measured 120,100,100 against the wire's 60,20,20), so the test is red-dominance with a
+# low green/blue ratio, a brightness cap, and a box holding the hanging wire only, between the
+# two connectors (outside it at both ends) and above the hand.
+copper_pixels() { # copper_pixels PATH -> COUNT MEAN_R MEAN_G MEAN_B
+    python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+box = (w * 35 // 100, h * 55 // 100, w * 65 // 100, h * 72 // 100)
+px = im.load()
+count = 0
+rs = gs = bs = 0
+for y in range(box[1], box[3]):
+    for x in range(box[0], box[2]):
+        r, g, b = px[x, y]
+        if r > g + 15 and r > b + 15 and r < 130 and g * 5 < r * 3 and b * 5 < r * 3:
+            count += 1
+            rs += r
+            gs += g
+            bs += b
+if count:
+    print(count, rs // count, gs // count, bs // count)
+else:
+    print(0, 0, 0, 0)
+PY
+}
+
+# Frames for the slice's visual evidence (owner ruling 2026-12-19): the default leg is the green
+# one, so the capture happens in this same run, after every assertion. The scenario above ran
+# headless; this short relaunch draws the frame under `--offscreen` and makes no timing-sensitive
+# assertion, so render load cannot break an earlier phase. It builds a fresh three-high accumulator
+# tower, reads it back parsed, faces it and captures it. SHOT_DIR is what the workflow exports
+# (e2e-shots/); a local run defaults to the scratch root.
+SHOT_DIR=${SHOT_DIR:-$TMP/createaddition-shots}
+mkdir -p "$SHOT_DIR"
+ctl quit >/dev/null 2>&1 || true
+sleep 2
+LAUNCH_RENDER=1 launch "$GAME" "CreateAdditionShots"
+# The camera is set by the teleport itself (yaw 0 looks toward +z), so no aiming command and no
+# assumption about where the player looked before: the tower stands four blocks south of the eye.
+SHOT_TOWER=$((X0 + 100))
+SHOT_Z=0
+ctl command "execute in minecraft:the_end run tp @s $SHOT_TOWER.5 101 $((SHOT_Z - 4)).5 0 0" >/dev/null \
+    || fail "the capture teleport was refused"
+ctl wait 10 >/dev/null
+ctl command "execute in minecraft:the_end run fill $((SHOT_TOWER - 2)) 100 $((SHOT_Z - 6)) $((SHOT_TOWER + 2)) 100 $((SHOT_Z + 2)) minecraft:stone" >/dev/null \
+    || fail "the capture pad floor was not laid"
+ctl command "execute in minecraft:the_end run fill $((SHOT_TOWER - 2)) 101 $((SHOT_Z - 6)) $((SHOT_TOWER + 2)) 104 $((SHOT_Z + 2)) minecraft:air" >/dev/null \
+    || fail "the capture pad was not cleared"
+ctl wait 4 >/dev/null
+place_accumulator "$SHOT_TOWER" 100
+place_accumulator "$SHOT_TOWER" 101
+place_accumulator "$SHOT_TOWER" 102
+ctl wait 8
+tower_info "$SHOT_TOWER" 100
+SHOT_LINE="tower ${tower_w}x${tower_h} at $SHOT_TOWER,100: $energy/$capacity FE"
+ctl wait 6 >/dev/null
+ctl screenshot "$SHOT_DIR/accumulator-tower.png" >/dev/null \
+    || fail "ctl screenshot was refused under --offscreen"
+[ -s "$SHOT_DIR/accumulator-tower.png" ] || fail "the screenshot wrote no PNG"
+echo "  screenshot: $SHOT_DIR/accumulator-tower.png ($SHOT_LINE, camera at $SHOT_TOWER,101,$((SHOT_Z - 4)) yaw 0)" >&2
+
+# The wire renderer's own frame, in the same default leg: two connectors four blocks apart with
+# a copper wire between them, captured with the wire and again once /createaddition unlink has
+# taken it out. The assertion is the copper-coloured pixel count in the wire's screen box: high
+# with the wire, near zero without it, so a renderer that draws nothing fails the first and one
+# that never removes the wire fails the second. `SELFTEST=1` inverts the count.
+echo "== the wire renderer: a copper wire between two connectors ==" >&2
+WIRE_C1=$((SHOT_TOWER + 20))
+WIRE_C2=$((WIRE_C1 + 4))
+WIRE_PIXELS=300
+WIRE_LIMIT=60
+ctl command "execute in minecraft:the_end run tp @s $((WIRE_C1 + 2)).5 101 $((SHOT_Z - 4)).5 0 0" >/dev/null \
+    || fail "the wire capture teleport was refused"
+ctl command "execute in minecraft:the_end run fill $((WIRE_C1 - 6)) 100 $((SHOT_Z - 6)) $((WIRE_C2 + 6)) 100 $((SHOT_Z + 6)) minecraft:stone" >/dev/null \
+    || fail "the wire pad floor was not laid"
+ctl command "execute in minecraft:the_end run fill $((WIRE_C1 - 6)) 101 $((SHOT_Z - 6)) $((WIRE_C2 + 6)) 105 $((SHOT_Z + 6)) minecraft:air" >/dev/null \
+    || fail "the wire pad was not cleared"
+# The wire's lightmap is read at the two connector blocks, and the End has no sky light: a
+# glowstone behind each connector gives block light 14, which is the jar's bright wire (a wire
+# in the dark is nearly black, and its hue could not be asserted).
+ctl command "execute in minecraft:the_end run setblock $((WIRE_C1 - 1)) 101 0 minecraft:glowstone" >/dev/null
+ctl command "execute in minecraft:the_end run setblock $((WIRE_C2 + 1)) 101 0 minecraft:glowstone" >/dev/null
+ctl wait 8 >/dev/null
+place_connector "$WIRE_C1" west createaddition:connector 101
+place_connector "$WIRE_C2" east createaddition:connector 101
+command_reply "createaddition link $WIRE_C1 101 0 $WIRE_C2 101 0 copper" "$LINK_REPLY"
+[ "$REPLY" = "Nodes linked." ] || fail "the copper wire was not laid for the render leg: $REPLY"
+# Aim above the hanging wire so it sits in the counted box, and let the chat log fade: vanilla
+# keeps a line at full opacity for 200 ticks, and a line drawn over the wire dims it.
+ctl look-at "$((WIRE_C1 + 2)).5 102.3 0.5" >/dev/null
+ctl wait 360 >/dev/null
+ctl screenshot "$SHOT_DIR/wire.png" >/dev/null \
+    || fail "ctl screenshot was refused under --offscreen"
+[ -s "$SHOT_DIR/wire.png" ] || fail "the wire screenshot wrote no PNG"
+read -r WIRE_WITH WIRE_R WIRE_G WIRE_B <<<"$(copper_pixels "$SHOT_DIR/wire.png")"
+echo "  with the copper wire: $WIRE_WITH copper-dominant pixels, mean rgb($WIRE_R, $WIRE_G, $WIRE_B)" >&2
+command_reply "createaddition unlink $WIRE_C1 101 0 $WIRE_C2 101 0" "$WIRE_REPLY"
+[ "$REPLY" = "Wire removed." ] || fail "the copper wire was not removed for the differential: $REPLY"
+ctl wait 10 >/dev/null
+ctl screenshot "$SHOT_DIR/wire-without.png" >/dev/null \
+    || fail "ctl screenshot was refused under --offscreen"
+read -r WIRE_WITHOUT _ _ _ <<<"$(copper_pixels "$SHOT_DIR/wire-without.png")"
+echo "  without it: $WIRE_WITHOUT copper-dominant pixels in the same box" >&2
+if [ "$SELFTEST" = 1 ]; then
+    [ "$WIRE_WITHOUT" -ge "$WIRE_PIXELS" ] \
+        || selftest_fail "SELFTEST: the wire pixel assertion did not trip (the no-wire frame carries $WIRE_WITHOUT, the wired frame $WIRE_WITH)"
+else
+    [ "$WIRE_WITH" -ge "$WIRE_PIXELS" ] \
+        || fail "only $WIRE_WITH copper pixels with the wire laid, expected at least $WIRE_PIXELS (the renderer drew nothing, or the wire is outside the box)"
+    [ "$WIRE_WITHOUT" -le "$WIRE_LIMIT" ] \
+        || fail "the frame without the wire still carries $WIRE_WITHOUT copper pixels (limit $WIRE_LIMIT): something other than the wire is copper"
+    [ $((WIRE_R - WIRE_G)) -ge 18 ] && [ $((WIRE_R - WIRE_B)) -ge 18 ] \
+        || fail "the wire's pixels are rgb($WIRE_R, $WIRE_G, $WIRE_B): not the copper wire's (78, 37, 30)"
+fi
+
+# --- the accumulator's gauge needle and the held-wire preview, in the same default leg ---------
+# Both families had their own --offscreen legs (tools/e2e-gauge.sh, tools/e2e-held.sh), but the
+# hosted workflow runs only this entry, so their frames are folded in here, after the wire.
+
+# Changed pixels between two frames, sampling every second pixel: chunks keep meshing after the
+# camera arrives, and a shot of a frame that is still changing measures the mesh, not the mod.
+frame_diff() { # frame_diff A B -> CHANGED (-1 on a size change)
+    python3 - "$1" "$2" <<'PY'
+import sys
+from PIL import Image
+a = Image.open(sys.argv[1]).convert("RGB"); b = Image.open(sys.argv[2]).convert("RGB")
+if a.size != b.size:
+    print(-1); sys.exit(0)
+pa, pb = a.load(), b.load(); w, h = a.size
+changed = 0
+for y in range(0, h, 2):
+    for x in range(0, w, 2):
+        ca, cb = pa[x, y], pb[x, y]
+        if abs(ca[0]-cb[0]) > 6 or abs(ca[1]-cb[1]) > 6 or abs(ca[2]-cb[2]) > 6:
+            changed += 1
+print(changed)
+PY
+}
+
+# A shot of a frame that has stopped changing, retried while the chunks finish meshing.
+settle_shot() { # settle_shot PATH TAG
+    local settle_path=$1 settle_tag=$2 settle_attempt settle_changed
+    for settle_attempt in $(seq 1 8); do
+        ctl screenshot "$TMP/settle-a.png" >/dev/null
+        ctl wait 20 >/dev/null
+        ctl screenshot "$TMP/settle-b.png" >/dev/null
+        settle_changed=$(frame_diff "$TMP/settle-a.png" "$TMP/settle-b.png")
+        if [ "$settle_changed" -ge 0 ] && [ "$settle_changed" -lt 20000 ]; then
+            cp "$TMP/settle-b.png" "$settle_path"
+            echo "  $settle_tag: settled (two frames twenty ticks apart differ by $settle_changed pixels)" >&2
+            return 0
+        fi
+        echo "  $settle_tag: still changing ($settle_changed pixels), waiting for the chunks" >&2
+        ctl wait 40 >/dev/null
+    done
+    fail "$settle_tag: the scene never settled"
+}
+
+# The gauge needle's cyan pixels in the gauge box, split above/below the pivot's row and
+# left/right of its column. The needle is the jar's gauge cyan (123, 213, 214), which the End's
+# void and stone floor never carry. The box is the gauge's own, and the camera aims at the pivot,
+# so the box's middle row and column are the pivot's. The colour test is g and b both well above r
+# - the measured needle has b = g + 1, so a `g > b` test would exclude the needle itself.
+# The optional TOP/BOTTOM percentages widen the box vertically for a stacked tower's dials.
+needle_pixels() { # needle_pixels PATH [TOP_PCT [BOTTOM_PCT]] -> COUNT MEAN_R MEAN_G MEAN_B UPPER LOWER LEFT RIGHT
+    python3 - "$1" "${2:-30}" "${3:-70}" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+box = (w * 30 // 100, h * int(sys.argv[2]) // 100, w * 70 // 100, h * int(sys.argv[3]) // 100)
+middle_row = (box[1] + box[3]) // 2
+middle_col = (box[0] + box[2]) // 2
+px = im.load()
+count = rs = gs = bs = upper = lower = left = right = 0
+for y in range(box[1], box[3]):
+    for x in range(box[0], box[2]):
+        r, g, b = px[x, y]
+        if g > r + 30 and b > r + 30:   # the jar's gauge cyan 123/213/214, not a grey panel
+            count += 1
+            rs += r; gs += g; bs += b
+            if y < middle_row: upper += 1
+            else: lower += 1
+            if x < middle_col: left += 1
+            else: right += 1
+if count:
+    print(count, rs // count, gs // count, bs // count, upper, lower, left, right)
+else:
+    print(0, 0, 0, 0, 0, 0, 0, 0)
+PY
+}
+
+# The held preview's festive-green pixels in the connector->hand box measured by the old
+# tools/e2e-held.sh probe: green dominant over both red and blue, which the glowstone-lit floor
+# and the End sky never are. The held spool's sprite sits below the box.
+held_pixels() { # held_pixels PATH -> COUNT MEAN_R MEAN_G MEAN_B
+    python3 - "$1" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert("RGB")
+w, h = im.size
+box = (w * 24 // 100, h * 38 // 100, w * 90 // 100, h * 72 // 100)
+px = im.load()
+count = rs = gs = bs = 0
+for y in range(box[1], box[3]):
+    for x in range(box[0], box[2]):
+        r, g, b = px[x, y]
+        if g > r + 15 and g > b + 15:   # the festive wire's green 26/94/12, not the floor
+            count += 1
+            rs += r; gs += g; bs += b
+if count:
+    print(count, rs // count, gs // count, bs // count)
+else:
+    print(0, 0, 0, 0)
+PY
+}
+
+# The gauge: one accumulator on its own pad, seeded through /createaddition energy and captured at
+# empty, half and full, then removed for the differential. The needle swings -180 * fill about
+# the pivot: at 0 it lies along +z (the screen's left, the camera facing west), at half it points
+# up, at full along -z (the screen's right) - so each frame is asserted on the axis its fill moves
+# the needle along, and the frame with the block gone must carry no cyan.
+echo "== the accumulator's gauge needle: it swings with the fill ==" >&2
+GAUGE_X=$((SHOT_TOWER + 40))
+ctl command "execute in minecraft:the_end run fill $((GAUGE_X - 6)) 100 -8 $((GAUGE_X + 12)) 100 8 minecraft:stone" >/dev/null \
+    || fail "the gauge pad floor was not laid"
+ctl command "execute in minecraft:the_end run fill $((GAUGE_X - 6)) 101 -8 $((GAUGE_X + 12)) 110 8 minecraft:air" >/dev/null \
+    || fail "the gauge pad was not cleared"
+ctl command "execute in minecraft:the_end run kill @e[type=!player]" >/dev/null
+ctl wait 6 >/dev/null
+place_accumulator "$GAUGE_X" 101
+# The camera: feet on the pad four blocks east of the accumulator, aimed straight at the gauge
+# pivot on its east face (the jar's base direction).
+ctl command "execute in minecraft:the_end run tp @s $((GAUGE_X + 4)).5 101 0.5" >/dev/null \
+    || fail "the gauge camera teleport was refused"
+ctl wait 20 >/dev/null
+ctl look-at "$((GAUGE_X + 1)).125 101.375 0.5" >/dev/null
+ctl wait 10 >/dev/null
+for gauge_fill_n in 0 1000000 2000000; do
+    seed_at "$GAUGE_X" 101 "$gauge_fill_n"
+    info "$GAUGE_X" 101 0
+    [ "$energy" = "$gauge_fill_n" ] || fail "the accumulator reads $energy FE after seeding $gauge_fill_n"
+    ctl wait 20 >/dev/null
+    ctl wait 360 >/dev/null   # the chat lines are at full opacity for 200 ticks
+    settle_shot "$SHOT_DIR/gauge-$gauge_fill_n.png" "gauge at $gauge_fill_n FE"
+done
+ctl command "execute in minecraft:the_end run setblock $GAUGE_X 101 0 minecraft:air" >/dev/null
+ctl wait 20 >/dev/null
+settle_shot "$SHOT_DIR/gauge-absent.png" "gauge absent"
+read -r G0 G0R G0G G0B G0UP G0LOW G0LEFT G0RIGHT <<<"$(needle_pixels "$SHOT_DIR/gauge-0.png")"
+read -r GH GH_R GH_G GH_B GH_UP GH_LOW GH_LEFT GH_RIGHT <<<"$(needle_pixels "$SHOT_DIR/gauge-1000000.png")"
+read -r GF GF_R GF_G GF_B GF_UP GF_LOW GF_LEFT GF_RIGHT <<<"$(needle_pixels "$SHOT_DIR/gauge-2000000.png")"
+read -r GA _ _ _ _ _ _ _ <<<"$(needle_pixels "$SHOT_DIR/gauge-absent.png")"
+echo "  empty: $G0 cyan needle pixels rgb($G0R,$G0G,$G0B), up/down $G0UP/$G0LOW, left/right $G0LEFT/$G0RIGHT" >&2
+echo "  half:  $GH cyan needle pixels rgb($GH_R,$GH_G,$GH_B), up/down $GH_UP/$GH_LOW, left/right $GH_LEFT/$GH_RIGHT" >&2
+echo "  full:  $GF cyan needle pixels rgb($GF_R,$GF_G,$GF_B), up/down $GF_UP/$GF_LOW, left/right $GF_LEFT/$GF_RIGHT" >&2
+echo "  absent: $GA cyan needle pixels (the same box with the accumulator removed)" >&2
+GAUGE_PIXELS=25
+GAUGE_SWING=20
+[ "$GA" -lt "$GAUGE_PIXELS" ] \
+    || fail "the frame with the accumulator removed carries $GA cyan pixels: the count is not the gauge's"
+[ "$G0" -ge "$GAUGE_PIXELS" ] || fail "only $G0 cyan needle pixels at fill 0, expected at least $GAUGE_PIXELS"
+[ "$GH" -ge "$GAUGE_PIXELS" ] || fail "only $GH cyan needle pixels at half fill"
+[ "$GF" -ge "$GAUGE_PIXELS" ] || fail "only $GF cyan needle pixels at full fill"
+# The swing: the needle lies along +z at 0 and along -z at full, so it must sit on one side of
+# the pivot's column at 0 and the other at full (the sign is the screen's, the flip is the fact);
+# at half it points up, so most of it is above the pivot's row.
+[ $((G0LEFT - G0RIGHT)) -ge "$GAUGE_SWING" ] || [ $((G0RIGHT - G0LEFT)) -ge "$GAUGE_SWING" ] \
+    || fail "the empty needle is not on one side of the pivot: left=$G0LEFT right=$G0RIGHT"
+[ $(( (G0LEFT - G0RIGHT) * (GF_LEFT - GF_RIGHT) )) -lt 0 ] \
+    || fail "the needle did not flip sides between empty (l/r $G0LEFT/$G0RIGHT) and full (l/r $GF_LEFT/$GF_RIGHT)"
+[ $((GH_UP - GH_LOW)) -ge "$GAUGE_SWING" ] \
+    || fail "the half-full needle did not point up: upper=$GH_UP lower=$GH_LOW"
+[ $((GF_G - GF_R)) -ge 30 ] && [ $((GF_B - GF_R)) -ge 30 ] \
+    || fail "the needle is rgb($GF_R,$GF_G,$GF_B): not the gauge texture's cyan"
+
+# The tower's gauge is the controller's, not every block's: the jar's renderer returns unless
+# isController(), so a formed 1x3 tower draws ONE dial (on its lowest block), not one per part.
+# The same camera offset and the same 1/6 fill on a single block is the reference: the tower must
+# read one dial's worth (< 300; a per-block publish reads about three, >= 500), and the two must
+# agree, since the same fill draws the same dial.
+echo "== the tower's gauge: one dial for the controller, not one per block ==" >&2
+TOWER_GAUGE_X=$((GAUGE_X + 30))
+ctl command "execute in minecraft:the_end run fill $((TOWER_GAUGE_X - 6)) 100 -8 $((TOWER_GAUGE_X + 12)) 100 8 minecraft:stone" >/dev/null \
+    || fail "the tower gauge pad floor was not laid"
+ctl command "execute in minecraft:the_end run fill $((TOWER_GAUGE_X - 6)) 101 -8 $((TOWER_GAUGE_X + 12)) 112 8 minecraft:air" >/dev/null \
+    || fail "the tower gauge pad was not cleared"
+ctl command "execute in minecraft:the_end run kill @e[type=!player]" >/dev/null
+ctl wait 6 >/dev/null
+place_accumulator "$TOWER_GAUGE_X" 101
+place_accumulator "$TOWER_GAUGE_X" 102
+place_accumulator "$TOWER_GAUGE_X" 103
+ctl wait 8 >/dev/null
+tower_info "$TOWER_GAUGE_X" 101
+[ "$tower_w" = 1 ] && [ "$tower_h" = 3 ] \
+    || fail "the tower gauge rig formed ${tower_w}x${tower_h}, expected 1x3"
+seed_at "$TOWER_GAUGE_X" 101 1000000
+info "$TOWER_GAUGE_X" 101 0
+[ "$energy" = 1000000 ] || fail "the tower reads $energy FE after seeding 1000000"
+ctl command "execute in minecraft:the_end run tp @s $((TOWER_GAUGE_X + 4)).5 101 0.5" >/dev/null \
+    || fail "the tower gauge camera teleport was refused"
+ctl wait 20 >/dev/null
+# Aim at the controller's gauge pivot (its lowest block, y=101 -> pivot 101.375), the same
+# camera the single-block reference uses, so the same fill draws the same dial at the same scale.
+ctl look-at "$((TOWER_GAUGE_X + 1)).125 101.375 0.5" >/dev/null
+ctl wait 360 >/dev/null   # the chat lines are at full opacity for 200 ticks
+settle_shot "$SHOT_DIR/gauge-tower.png" "tower gauge"
+read -r GT GT_R GT_G GT_B _ _ _ _ <<<"$(needle_pixels "$SHOT_DIR/gauge-tower.png" 15 85)"
+# The single-block reference: the tower's lowest block alone, at the same 1/6 fill.
+ctl command "execute in minecraft:the_end run fill $TOWER_GAUGE_X 101 0 $TOWER_GAUGE_X 103 0 minecraft:air" >/dev/null
+ctl wait 6 >/dev/null
+place_accumulator "$TOWER_GAUGE_X" 101
+seed_at "$TOWER_GAUGE_X" 101 333333
+info "$TOWER_GAUGE_X" 101 0
+[ "$energy" = 333333 ] || fail "the single reference reads $energy FE after seeding 333333"
+ctl look-at "$((TOWER_GAUGE_X + 1)).125 101.375 0.5" >/dev/null
+ctl wait 360 >/dev/null
+settle_shot "$SHOT_DIR/gauge-tower-single.png" "single gauge reference"
+read -r GS GS_R GS_G GS_B _ _ _ _ <<<"$(needle_pixels "$SHOT_DIR/gauge-tower-single.png" 15 85)"
+echo "  tower 1x3 at 1,000,000/6,000,000: $GT cyan needle pixels rgb($GT_R,$GT_G,$GT_B)" >&2
+echo "  single reference at 333,333/2,000,000: $GS cyan needle pixels rgb($GS_R,$GS_G,$GS_B)" >&2
+TOWER_GAUGE_MAX=300   # one dial; a per-block publish draws ~three (>= 500)
+TOWER_GAUGE_MIN=100
+if [ "$SELFTEST" = gauge-tower ]; then
+    # The deliberately wrong expectation: a tower draws about three dials. It draws one, so this
+    # inverted assertion fails - the proof the tower assertion can fail.
+    [ "$GT" -ge 500 ] \
+        || selftest_fail "SELFTEST: the tower gauge assertion did not trip (the tower carries $GT cyan pixels, one dial, not the three a per-block publish drew)"
+else
+    [ "$GT" -lt "$TOWER_GAUGE_MAX" ] \
+        || fail "the 1x3 tower carries $GT cyan needle pixels: more than one dial (a per-block publish draws about three, >= 500)"
+    [ "$GT" -ge "$TOWER_GAUGE_MIN" ] \
+        || fail "the 1x3 tower carries $GT cyan needle pixels: no dial drawn at all"
+    [ "$GS" -ge "$TOWER_GAUGE_MIN" ] \
+        || fail "the single-block reference carries $GS cyan needle pixels: the box misses the dial"
+    [ $((GT - GS)) -le 60 ] && [ $((GS - GT)) -le 60 ] \
+        || fail "the tower's one dial reads $GT pixels, the single-block reference $GS: not the same dial"
+fi
+
+# The held-wire preview: a festive spool's first click selects a connector and the client draws
+# the wire being laid from its node to the player; the second click on the same connector clears
+# the selection and the preview must go. The three frames are counted in the connector->hand box:
+# none before the click, a green ribbon after it, none after the second click.
+echo "== the held-wire preview: a pending selection draws the wire to the hand ==" >&2
+HELD_X=$((GAUGE_X + 40))
+HELD_C1=$((HELD_X + 1))
+HELD_C2=$((HELD_X - 8))
+ctl command "execute in minecraft:the_end run fill $((HELD_X - 20)) 100 -12 $((HELD_X + 14)) 100 12 minecraft:stone" >/dev/null \
+    || fail "the held-wire pad floor was not laid"
+ctl command "execute in minecraft:the_end run fill $((HELD_X - 20)) 101 -12 $((HELD_X + 14)) 112 12 minecraft:air" >/dev/null \
+    || fail "the held-wire pad was not cleared"
+ctl command "execute in minecraft:the_end run kill @e[type=!player]" >/dev/null
+ctl wait 6 >/dev/null
+place_connector "$HELD_C1" west createaddition:connector 101
+place_connector "$HELD_C2" west createaddition:connector 101
+# The preview is lightmapped like a laid wire: the End has no sky light, so a glowstone beside
+# the connectors is what makes its green readable.
+ctl command "execute in minecraft:the_end run setblock $((HELD_X + 2)) 104 -1 minecraft:glowstone" >/dev/null
+ctl wait 60 >/dev/null
+ctl command "item replace entity @s hotbar.0 with createaddition:festive_spool 1" >/dev/null
+ctl select 1 >/dev/null
+ctl wait 6 >/dev/null
+[ "$(item_held createaddition:festive_spool)" -ge 1 ] || fail "the festive spool is not held"
+HELD_SIGNALS='^Signals: answers=[0-9]+ dimensions=[^ ]+ pending=[0-9]+'
+# The click rig: two blocks east of the near connector, looking along the row. The frames are
+# taken from four blocks south at eye height (the camera the box was measured from); the pending
+# selection survives the teleport because it is the player's, not the stack's.
+held_click_pos() {
+    ctl command "execute in minecraft:the_end run tp @s $((HELD_C1 + 2)).5 101 0.5" >/dev/null
+    ctl wait 12 >/dev/null
+    ctl look-at "$HELD_C1.5 101.5 0.5" >/dev/null
+}
+held_camera() {
+    ctl command "execute in minecraft:the_end run tp @s $((HELD_X + 3)).5 101 4.5 0 12" >/dev/null
+    ctl wait 20 >/dev/null
+    ctl look-at "$((HELD_X + 2)).5 102.4 0.5" >/dev/null
+    ctl wait 10 >/dev/null
+}
+held_click_pos
+command_reply "createaddition signals" "$HELD_SIGNALS"
+case "$REPLY" in *'pending=0'*) echo "  before any click: $REPLY" >&2 ;; *) fail "a selection is pending before the first click: $REPLY" ;; esac
+held_camera
+ctl wait 360 >/dev/null
+settle_shot "$SHOT_DIR/held-negative.png" "no selection"
+held_click_pos
+ctl interact "$HELD_C1" 101 0 >/dev/null
+ctl wait 6 >/dev/null
+command_reply "createaddition signals" "$HELD_SIGNALS"
+case "$REPLY" in *'pending=1'*) echo "  after the first click: $REPLY" >&2 ;; *) fail "the first click did not publish a pending selection: $REPLY" ;; esac
+held_camera
+ctl wait 360 >/dev/null
+settle_shot "$SHOT_DIR/held-selected.png" "selection pending"
+held_click_pos
+ctl interact "$HELD_C1" 101 0 >/dev/null
+ctl wait 6 >/dev/null
+command_reply "createaddition signals" "$HELD_SIGNALS"
+case "$REPLY" in *'pending=0'*) echo "  after the second click: $REPLY" >&2 ;; *) fail "the second click did not clear the selection: $REPLY" ;; esac
+held_camera
+ctl wait 360 >/dev/null
+settle_shot "$SHOT_DIR/held-cleared.png" "selection cleared"
+read -r HN _ _ _ <<<"$(held_pixels "$SHOT_DIR/held-negative.png")"
+read -r HS HS_R HS_G HS_B <<<"$(held_pixels "$SHOT_DIR/held-selected.png")"
+read -r HC _ _ _ <<<"$(held_pixels "$SHOT_DIR/held-cleared.png")"
+echo "  no selection: $HN green pixels; selection pending: $HS rgb($HS_R,$HS_G,$HS_B); after the second click: $HC" >&2
+HELD_PIXELS=100
+[ "$HS" -ge "$HELD_PIXELS" ] || fail "only $HS green preview pixels with a selection, expected at least $HELD_PIXELS"
+[ $((HS_G - HS_R)) -ge 30 ] && [ $((HS_G - HS_B)) -ge 30 ] \
+    || fail "the preview is rgb($HS_R,$HS_G,$HS_B): not the festive wire's green (26, 94, 12)"
+[ "$HC" -lt "$HELD_PIXELS" ] || fail "after the second click the box still carries $HC green preview pixels"
+[ "$HN" -lt "$HELD_PIXELS" ] || fail "with no selection the box carries $HN green preview pixels"
+
+echo "PASS: FE crossed the wire at 1,000/t and was conserved, an unlinked connector moved nothing, the 16-block limit held, copper was refused between two large connectors, an accumulator fed the block above it, a three-high tower formed one 6,000,000 FE pool, a broken tower re-formed at 4,000,000, separated accumulators stayed singles, a doctored saved tower was refused as its block's own single, every block drops itself, the redstone relay passed energy only while powered, the small light connector lit from its network's one FE a tick and went dark when unlinked, a comparator on the formed tower carried the jar's fraction (0, 8, 15) on its own output wire while the same rig on stone read 0, and the creative generator supplied a wire at exactly 1,000 FE a tick (20,000 FE in the window) while stone in its place moved nothing and a generator beside an accumulator filled it at 5,000 a tick, and the festive spool laid a wire both ends save as 'festive' which carried exactly 1,000 FE a tick while two large connectors refused it and the empty spool gave a festive spool back, and the copper wire was drawn between its two connectors ($WIRE_WITH copper-dominant pixels) and gone after /createaddition unlink ($WIRE_WITHOUT), and the accumulator's gauge needle swung with its fill (empty $G0 pixels $G0LEFT/$G0RIGHT split, half $GH up $GH_UP/down $GH_LOW, full $GF $GF_LEFT/$GF_RIGHT, absent $GA), and a formed 1x3 tower at 1,000,000 FE drew ONE gauge dial at its controller ($GT cyan pixels against the single-block reference $GS), not one per block, and the held festive spool's pending selection drew the wire to the hand ($HS green pixels) and the second click cleared it ($HC, none before the click: $HN)"
